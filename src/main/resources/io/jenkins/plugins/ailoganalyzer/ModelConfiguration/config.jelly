@@ -1,0 +1,14 @@
+<?jelly escape-by-default='true'?>
+<j:jelly xmlns:j="jelly:core" xmlns:f="/lib/form">
+  <f:section title="AI Log Analyzer">
+    <f:entry title="Chat Completions URL" field="url" description="Full URL of an OpenAI-compatible endpoint, ending in /chat/completions. Console logs are sent here.">
+      <f:textbox />
+    </f:entry>
+    <f:entry title="Model" field="model">
+      <f:textbox />
+    </f:entry>
+    <f:entry title="API key" field="apiKey" description="Leave empty for a server that needs no key.">
+      <f:password />
+    </f:entry>
+  </f:section>
+</j:jelly>

@@ -1,0 +1,4 @@
+<?jelly escape-by-default='true'?>
+<div>
+    Finds the root cause of a failed build, or summarizes a build, by sending its console log to an AI model. Read-only.
+</div>

@@ -1,0 +1,27 @@
+<?jelly escape-by-default='true'?>
+<j:jelly xmlns:j="jelly:core" xmlns:st="jelly:stapler" xmlns:l="/lib/layout">
+  <l:layout title="${it.displayName} - ${it.run.fullDisplayName}">
+    <st:include page="sidepanel.jelly" it="${it.run}" />
+    <l:main-panel>
+      <l:app-bar title="${it.displayName}" />
+      <p>Sends this build's console log, including any secrets printed in it, to the AI model set up by your administrator. The result is shown once and is not stored.</p>
+      <form method="post" action="rootCause" class="no-json jenkins-!-margin-bottom-4">
+        <div class="jenkins-buttons-row">
+          <button class="jenkins-button jenkins-button--primary">Find root cause</button>
+          <button class="jenkins-button" formaction="summary">Summarize</button>
+        </div>
+      </form>
+      <j:if test="${it.error != null}">
+        <div class="jenkins-alert jenkins-alert-danger" role="alert">${it.error}</div>
+      </j:if>
+      <j:if test="${it.answer != null}">
+        <h2>Result</h2>
+        <p>Written by an AI model. Check it against the log.</p>
+        <j:if test="${it.excerpted}">
+          <div class="jenkins-alert jenkins-alert-warning">The log was too large to send whole. The model saw only excerpts: the start, lines around likely errors, and the end, with very long lines cut.</div>
+        </j:if>
+        <pre>${it.answer}</pre>
+      </j:if>
+    </l:main-panel>
+  </l:layout>
+</j:jelly>
