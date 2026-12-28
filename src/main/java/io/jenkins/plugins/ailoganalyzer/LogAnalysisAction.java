@@ -1,48 +1,43 @@
 package io.jenkins.plugins.ailoganalyzer;
 
-import hudson.AbortException;
 import hudson.Extension;
 import hudson.model.Action;
 import hudson.model.Item;
 import hudson.model.Run;
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.Reader;
-import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Collection;
 import java.util.List;
-import java.util.logging.Level;
-import java.util.logging.Logger;
 import jenkins.model.TransientActionFactory;
+import net.sf.json.JSONException;
+import net.sf.json.JSONObject;
 import org.kohsuke.stapler.HttpResponse;
 import org.kohsuke.stapler.HttpResponses;
+import org.kohsuke.stapler.QueryParameter;
 import org.kohsuke.stapler.verb.POST;
 
-/**
- * The "AI Log Analysis" page of a build. A new instance serves each request, so a result lives only in the response
- * and nothing is written to the build.
- */
+/** The "Analyze Logs" button of a finished build and its result page, which shows the files of {@link LogAnalysis}. */
 public final class LogAnalysisAction implements Action {
 
-    private static final Logger LOGGER = Logger.getLogger(LogAnalysisAction.class.getName());
-
     private final Run<?, ?> run;
-    private String answer;
-    private String error;
-    private boolean excerpted;
+    private final Path report;
+    private final Path runLog;
 
     private LogAnalysisAction(Run<?, ?> run) {
         this.run = run;
+        report = LogAnalysis.directory(run).resolve(LogAnalysis.REPORT);
+        runLog = LogAnalysis.directory(run).resolve(LogAnalysis.RUN_LOG);
     }
 
     @Override
     public String getIconFileName() {
-        return "symbol-search";
+        return "symbol-robot plugin-ai-log-analyzer";
     }
 
     @Override
     public String getDisplayName() {
-        return "AI Log Analysis";
+        return "Analyze Logs";
     }
 
     @Override
@@ -54,62 +49,47 @@ public final class LogAnalysisAction implements Action {
         return run;
     }
 
-    public String getAnswer() {
-        return answer;
+    public boolean isRunning() {
+        return LogAnalysis.isRunning(run);
     }
 
-    public String getError() {
-        return error;
+    /** The latest report, or null. A later analysis that fails leaves it in place. */
+    public String getReport() throws IOException {
+        return Files.exists(report) ? Files.readString(report) : null;
     }
 
-    public boolean isExcerpted() {
-        return excerpted;
+    public String getRunLog() throws IOException {
+        return Files.exists(runLog) ? Files.readString(runLog) : null;
     }
 
-    @POST
-    public HttpResponse doRootCause() {
-        return analyze("ROOT CAUSE");
-    }
-
-    @POST
-    public HttpResponse doSummary() {
-        return analyze("SUMMARY");
-    }
-
-    private HttpResponse analyze(String task) {
-        run.checkPermission(Item.BUILD);
+    /** Why the latest analysis has no report, or null. */
+    public String getProblem() throws IOException {
+        String log = getRunLog();
+        if (log == null) {
+            return null;
+        }
         try {
-            if (run.isBuilding()) {
-                throw new AbortException("This build is still running. Try again when it has finished.");
+            JSONObject last = JSONObject.fromObject(log.substring(log.stripTrailing().lastIndexOf('\n') + 1));
+            if ("end".equals(last.optString("event"))) {
+                return "completed".equals(last.optString("status")) ? null : last.optString("message");
             }
-            LogExcerpt log;
-            try (Reader reader = run.getLogText().readAll()) {
-                log = LogExcerpt.read(reader);
-            }
-            if (log.text().isBlank()) {
-                throw new AbortException("The console log is empty, so there is nothing to analyze.");
-            }
-            answer = ModelConfiguration.get()
-                    .ask(
-                            systemPrompt(),
-                            "Task: " + task + "\n\nEverything below this line is console log text.\n\n" + log.text());
-            excerpted = log.excerpted();
-        } catch (AbortException e) { // anticipated, with a message written for the user
-            error = e.getMessage();
-        } catch (IOException e) {
-            LOGGER.log(Level.WARNING, e, () -> "Could not read the console log of " + run);
-            error = "The console log could not be read.";
+        } catch (JSONException e) {
+            // cut off while it was being written
         }
-        return HttpResponses.forwardToView(this, "index.jelly");
+        return "The analysis was interrupted, for example by a Jenkins restart.";
     }
 
-    private static String systemPrompt() throws IOException {
-        try (InputStream in = LogAnalysisAction.class.getResourceAsStream("SYSTEM_PROMPT")) {
-            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+    /** Starts an analysis, unless there is a report to show and the click did not come from its page. */
+    @POST
+    public HttpResponse doStart(@QueryParameter boolean again) throws IOException {
+        run.checkPermission(Item.BUILD);
+        if (again || !Files.exists(report)) {
+            LogAnalysis.start(run);
         }
+        return HttpResponses.redirectTo(".");
     }
 
-    /** Each analysis costs money and sends the log out, so the page exists only for users who may build the job. */
+    /** Each analysis costs money and sends the log out, so this exists only for users who may build the job. */
     @Extension
     @SuppressWarnings("rawtypes")
     public static final class Factory extends TransientActionFactory<Run> {
@@ -120,7 +100,9 @@ public final class LogAnalysisAction implements Action {
 
         @Override
         public Collection<? extends Action> createFor(Run run) {
-            return run.hasPermission(Item.BUILD) ? List.of(new LogAnalysisAction(run)) : List.of();
+            return run.isLogUpdated() || !run.hasPermission(Item.BUILD)
+                    ? List.of()
+                    : List.of(new LogAnalysisAction(run));
         }
     }
 }

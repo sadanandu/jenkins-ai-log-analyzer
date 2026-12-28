@@ -4,10 +4,16 @@
     <f:entry title="Chat Completions URL" field="url" description="Full URL of an OpenAI-compatible endpoint, ending in /chat/completions. Console logs are sent here.">
       <f:textbox />
     </f:entry>
-    <f:entry title="Model" field="model">
+    <f:entry title="Model" field="model" description="It must support tool calling.">
       <f:textbox />
     </f:entry>
     <f:entry title="API key" field="apiKey" description="Leave empty for a server that needs no key.">
+      <f:password />
+    </f:entry>
+    <f:entry title="MCP server URL" field="mcpUrl" description="Optional. Lets the model use this server's read-only tools, for example to read source code on GitHub. What they return is sent to the model.">
+      <f:textbox />
+    </f:entry>
+    <f:entry title="MCP token" field="mcpToken" description="Give it read access to as little as possible. Anyone who can build a job can make the model read what this token can read.">
       <f:password />
     </f:entry>
   </f:section>

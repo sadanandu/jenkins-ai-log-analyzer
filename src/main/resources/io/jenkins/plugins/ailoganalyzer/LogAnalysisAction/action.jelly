@@ -1,0 +1,12 @@
+<?jelly escape-by-default='true'?>
+<j:jelly xmlns:j="jelly:core" xmlns:l="/lib/layout">
+  <div class="task">
+    <form method="post" action="${rootURL}/${action.run.url}${action.urlName}/start" class="no-json">
+      <input type="hidden" name="again" value="${analyzeAgain ?: 'false'}" />
+      <button class="task-link">
+        <span class="task-icon-link"><l:icon src="${action.iconFileName}" /></span>
+        <span class="task-link-text">${action.displayName}</span>
+      </button>
+    </form>
+  </div>
+</j:jelly>

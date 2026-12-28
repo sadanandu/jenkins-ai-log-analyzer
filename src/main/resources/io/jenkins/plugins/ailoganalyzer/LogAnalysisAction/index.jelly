@@ -1,26 +1,41 @@
 <?jelly escape-by-default='true'?>
 <j:jelly xmlns:j="jelly:core" xmlns:st="jelly:stapler" xmlns:l="/lib/layout">
-  <l:layout title="${it.displayName} - ${it.run.fullDisplayName}">
+  <j:set var="running" value="${it.running}" />
+  <j:if test="${running}">
+    <st:header name="Refresh" value="3" />
+  </j:if>
+  <l:layout title="Log analysis - ${it.run.fullDisplayName}">
+    <!-- On this page the side panel's button starts a new analysis even if there is a report. -->
+    <j:set var="analyzeAgain" value="true" />
     <st:include page="sidepanel.jelly" it="${it.run}" />
     <l:main-panel>
-      <l:app-bar title="${it.displayName}" />
-      <p>Sends this build's console log, including any secrets printed in it, to the AI model set up by your administrator. The result is shown once and is not stored.</p>
-      <form method="post" action="rootCause" class="no-json jenkins-!-margin-bottom-4">
-        <div class="jenkins-buttons-row">
-          <button class="jenkins-button jenkins-button--primary">Find root cause</button>
-          <button class="jenkins-button" formaction="summary">Summarize</button>
-        </div>
-      </form>
-      <j:if test="${it.error != null}">
-        <div class="jenkins-alert jenkins-alert-danger" role="alert">${it.error}</div>
-      </j:if>
-      <j:if test="${it.answer != null}">
-        <h2>Result</h2>
-        <p>Written by an AI model. Check it against the log.</p>
-        <j:if test="${it.excerpted}">
-          <div class="jenkins-alert jenkins-alert-warning">The model did not see the whole log. Large logs are reduced to the start, lines around likely errors, and the end, and very long lines are cut.</div>
+      <l:app-bar title="Log analysis" />
+      <j:set var="report" value="${it.report}" />
+      <j:set var="runLog" value="${it.runLog}" />
+      <j:set var="problem" value="${it.problem}" />
+      <j:choose>
+        <j:when test="${running}">
+          <l:spinner text="Analyzing the console log. This page updates itself." />
+        </j:when>
+        <j:when test="${problem != null}">
+          <div class="jenkins-alert jenkins-alert-danger" role="alert">${problem}</div>
+        </j:when>
+        <j:when test="${report == null}">
+          <p>This build's log has not been analyzed yet.</p>
+        </j:when>
+      </j:choose>
+      <j:if test="${report != null and !running}">
+        <j:if test="${problem != null}">
+          <p>This is the report of an earlier analysis:</p>
         </j:if>
-        <pre>${it.answer}</pre>
+        <pre>${report}</pre>
+        <p>An AI model wrote this. Check it against the log. To replace it with a new one, click ${it.displayName}.</p>
+      </j:if>
+      <j:if test="${runLog != null}">
+        <details>
+          <summary>Run log</summary>
+          <pre>${runLog}</pre>
+        </details>
       </j:if>
     </l:main-panel>
   </l:layout>
