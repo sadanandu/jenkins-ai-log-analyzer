@@ -12,6 +12,7 @@ This is a fork of [LogAnalysisHarness](https://github.com/sadanandu/LogAnalysisH
 
 - Linux x86-64 or macOS, and Jenkins 2.555.3 or later.
 - Python 3.10 or later, as `python3` on the `PATH` of Jenkins.
+- On macOS with Python from python.org, run `Install Certificates.command` from its folder in Applications once, or HTTPS connections fail.
 - Node.js 22.12.0 or later and SRT 0.0.84: `sudo npm install -g @anthropic-ai/sandbox-runtime@0.0.84`
 - On Linux: `sudo apt-get install bubblewrap socat ripgrep`, and user namespaces for unprivileged accounts. Ubuntu 24.04 restricts these. The [SRT README](https://github.com/anthropics/sandbox-runtime#platform-specific-dependencies) explains what to change.
 - A Jenkins that itself runs in a container without extra privileges usually cannot start the sandbox. This plugin then fails and does not fall back.
