@@ -149,6 +149,8 @@ def sandbox_settings(root: Path, python: Path, stdlib: Path) -> dict:
     constants = ("/bin/bash", "/usr/bin/env", "/dev/null", "/dev/urandom")
     read_paths = [root, python, stdlib, SOURCE_DIR / "file_worker.py", SOURCE_DIR / "tools.py"]
     read_paths.extend(Path(path) for path in constants)
+    if sys.platform == "darwin":  # libffi loads this when ctypes needs a callback; without it the worker aborts.
+        read_paths.append(Path("/usr/lib/libffi-trampolines.dylib"))
     # Framework builds link the interpreter against a binary beside lib/, outside stdlib.
     version = stdlib.parent.parent
     framework = version.parent.parent
