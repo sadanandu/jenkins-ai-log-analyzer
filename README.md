@@ -27,7 +27,7 @@ mvn verify     # tests, checks, and target/ai-log-analyzer.hpi
 mvn hpi:run    # a throwaway Jenkins at http://localhost:8080/jenkins/
 ```
 
-Install the `.hpi` under **Manage Jenkins > Plugins > Advanced settings > Deploy Plugin**.
+Install the `.hpi` under **Manage Jenkins > Plugins > Advanced settings > Deploy Plugin**. No restart is needed.
 
 Tests of the Python part:
 
@@ -55,7 +55,7 @@ Set **MCP server URL** to one of these, and **MCP token** to a GitHub token:
 
 Use a [fine-grained token](https://github.com/settings/personal-access-tokens/new) with only the **Contents: read** permission, for only the repositories that Jenkins builds. **Anyone who can build a job can print text in its log that makes the model read whatever this token can read, and see it in the report.**
 
-The plugin looks for the server at the start of each analysis. If there is none, or it does not answer, only the log is used and the report says so. Other MCP servers work too if they speak Streamable HTTP with the `initialize` handshake (protocol versions 2025-03-26 to 2025-11-25) and take a bearer token. MCP tools run on the MCP server and not in the sandbox.
+The plugin looks for the server at the start of each analysis. If there is none, or it does not answer, only the log is used and the report says so. "Available" means that the server answered, not that the token works: GitHub's server checks it only when a tool is called. The report says how many of these calls failed. Other MCP servers work too if they speak Streamable HTTP with the `initialize` handshake (protocol versions 2025-03-26 to 2025-11-25) and take a bearer token. MCP tools run on the MCP server and not in the sandbox.
 
 ## What leaves Jenkins
 
@@ -76,7 +76,7 @@ Nothing else in Jenkins is changed. The button and the page need the **Job/Build
 ## Limits
 
 - An analysis can use 20 tool calls, about 300,000 characters of tool results (some 100,000 tokens) and 10 minutes. The Java system property `io.jenkins.plugins.ailoganalyzer.LogAnalysis.timeoutSeconds` changes the time. Two analyses run at once and others wait.
-- One search covers up to 64 MB and returns 50 matches. The model has to narrow its search in larger or noisier logs, and can miss something.
+- One search covers up to 64 MB and returns 50 matches. The model has to narrow its search in larger or noisier logs, and can miss something. It cannot cover a log of several hundred MB completely.
 - The copy of the log is split into files of 8 MB, and lines over 16,000 characters are split too. Line numbers in a report can therefore differ from the console.
 - The temporary copy needs as much disk space as the log. It can be left behind in the temporary directory if Jenkins is killed while it is being written.
 - An analysis that a restart interrupts is not resumed.

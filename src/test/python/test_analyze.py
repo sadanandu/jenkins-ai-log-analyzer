@@ -210,7 +210,7 @@ class AnalyzeTests(unittest.TestCase):
                          ("mcp_get_file", "{not json"), ("mcp_get_file", "[]")), say("done"),
                 ], mcp_url=server.url)
                 self.assertIsNone(error)
-                self.assertIn("available with 2 read-only tools", text)
+                self.assertIn("available with 2 read-only tools. 4 of 5 MCP calls failed", text)
                 names = [tool["function"]["name"] for tool in requests[0][1]["tools"]]
                 self.assertEqual(names, ["read", "search_logs", "mcp_get_file", "mcp_read"])
                 called = [body["params"]["name"] for _, body in server.requests if body["method"] == "tools/call"]

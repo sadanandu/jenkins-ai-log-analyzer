@@ -17,6 +17,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from time import monotonic
 
+if sys.version_info < (3, 10):
+    sys.exit("AI Log Analyzer needs Python 3.10 or later, but python3 is " + sys.version.split()[0])
+
 from file_sandbox import FileWorkerError, SRTWorker
 from remote import MAX_REPLY_BYTES, MCP_PREFIX, McpClient, RemoteError, parse_object, post
 from tool_dispatch import MAX_TOOL_CALLS, ToolTurn
@@ -45,6 +48,7 @@ class Analysis:
         self.secrets = [key for key in (settings["apiKey"], settings["mcpToken"]) if len(key) >= MIN_SECRET_CHARS]
         self.options: dict = {"model": settings["model"]}
         self.tool_chars = 0
+        self.mcp_calls = self.mcp_failures = 0
 
     def redact(self, text: str) -> str:
         for secret in self.secrets:
@@ -70,6 +74,8 @@ class Analysis:
             mcp_tools, mcp_status = self.connect_mcp()
             answer = self.converse(files, mcp_tools)
 
+        if self.mcp_failures:  # A server can list its tools without checking the token.
+            mcp_status += f" {self.mcp_failures} of {self.mcp_calls} MCP calls failed; the run log has the reasons."
         header = f"Written {_now()} by {self.settings['model']} after {self.turn.calls} tool calls. {mcp_status}"
         text = self.redact(f"{header}\n\n{answer}\n")
         Path(self.settings["report"]).write_text(text, encoding="utf-8", errors="replace")
@@ -148,6 +154,7 @@ class Analysis:
             output, failed = "The limit for tool calls is reached. Write the report from what you have.", True
         elif name.startswith(MCP_PREFIX) and self.mcp:
             self.turn.calls += 1
+            self.mcp_calls += 1
             try:
                 if len(arguments) > MAX_REQUEST_BYTES:
                     raise RemoteError("The arguments are too long.")
@@ -158,6 +165,7 @@ class Analysis:
                 output, failed = self.mcp.call(name, parsed)
             except Exception as error:  # As in connect_mcp.
                 output, failed = f"Error: {error if isinstance(error, RemoteError) else 'invalid reply'}", True
+            self.mcp_failures += failed
         else:
             output, failed = self.turn.run(name, arguments)
         output = self.redact(output)
