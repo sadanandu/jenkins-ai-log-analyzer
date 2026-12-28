@@ -46,12 +46,14 @@ class ToolTurn:
                     raise ValueError("File tool arguments exceed their byte limit.")
                 arguments = json.loads(arguments, object_pairs_hook=_unique_keys)
             if searching:
-                if not isinstance(arguments, dict) or arguments.keys() != {"query", "path"}:
+                if not isinstance(arguments, dict) or arguments.keys() - {"newest_first"} != {"query", "path"}:
                     raise ValueError("Provide a search query and a root-relative path.")
-                path, query = arguments["path"], arguments["query"]
+                path, query, newest_first = arguments["path"], arguments["query"], arguments.get("newest_first", False)
+                if type(newest_first) is not bool:
+                    raise ValueError("newest_first must be true or false.")
                 path_parts(path, allow_directory=True)
                 search_pattern(query)
-                result = self.registry.invoke(name, query, path)
+                result = self.registry.invoke(name, query, path, newest_first)
                 limit = SEARCH_MAX_RESPONSE_BYTES
             else:
                 if not isinstance(arguments, dict) or arguments.keys() - {"path", "offset"}:

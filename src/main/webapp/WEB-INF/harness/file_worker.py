@@ -168,8 +168,8 @@ def main() -> None:
         try:
             if request["op"] == "read" and request.keys() == {"op", "path", "offset"}:
                 result = read(root, request["path"], request["offset"])
-            elif request["op"] == "search_logs" and request.keys() == {"op", "path", "query"}:
-                result = search_logs(root, request["query"], request["path"])
+            elif request["op"] == "search_logs" and request.keys() == {"op", "path", "query", "newest_first"}:
+                result = search_logs(root, request["query"], request["path"], request["newest_first"])
             else:
                 raise ValueError("Invalid file worker request.")
         except FileNotFoundError:

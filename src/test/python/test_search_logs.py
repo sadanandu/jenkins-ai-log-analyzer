@@ -5,9 +5,11 @@ import os
 import sys
 import tempfile
 import unittest
+from itertools import permutations
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
+from uuid import NAMESPACE_URL, uuid5
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "main/webapp/WEB-INF/harness"))
 
@@ -29,11 +31,11 @@ class SearchLogsTests(unittest.TestCase):
         target.write_bytes(data)
         return target
 
-    def search(self, query, path="."):
+    def search(self, query, path=".", newest_first=False):
         from tools import search_logs
 
         with open_log_root(self.directory) as root:
-            return search_logs(root, query, path)
+            return search_logs(root, query, path, newest_first)
 
     def read(self, path, offset=0):
         with open_log_root(self.directory) as root:
@@ -86,7 +88,7 @@ class SearchLogsTests(unittest.TestCase):
             with self.subTest(path=path), self.assertRaises(ValueError):
                 self.search("event", path)
 
-    def test_hidden_entries_require_explicit_targets_and_protected_names_are_denied(self):
+    def test_hidden_entries_are_searched_and_protected_names_are_denied(self):
         self.write("regular", b"event")
         self.write(".hidden", b"event")
         self.write(".hidden-dir/nested", b"event")
@@ -98,9 +100,9 @@ class SearchLogsTests(unittest.TestCase):
         for path in private_paths:
             self.write(path, b"event")
         result = self.search("event")
-        self.assertEqual([hit["path"] for hit in result["matches"]], ["regular"])
+        self.assertEqual([hit["path"] for hit in result["matches"]], [".hidden", ".hidden-dir/nested", "regular"])
         self.assertTrue(result["complete"])
-        self.assertTrue(result["skipped"])
+        self.assertEqual(result["skipped"], {"protected": len(private_paths)})
         self.assertEqual(self.search("event", ".hidden")["matches"][0]["path"], ".hidden")
         self.assertEqual(self.search("event", ".hidden-dir/nested")["matches"][0]["path"], ".hidden-dir/nested")
         for path in private_paths:
@@ -174,22 +176,97 @@ class SearchLogsTests(unittest.TestCase):
             [(1, 0), (3, 4 + len(long_line))],
         )
 
-    def test_match_cap_retains_first_fifty_and_reports_incomplete_coverage(self):
-        self.write("run", b"hit\n" * 55)
+    def test_up_to_fifty_matches_are_listed_one_by_one(self):
+        self.write("run", b"".join(b"hit %d\n" % i for i in range(50)))
         result = self.search("hit", "run")
+        self.assertTrue(result["complete"])
+        self.assertEqual((result["note"], result["matches_per_file"], result["total_matches"]), ("", {}, 50))
+        self.assertEqual([(hit["line"], hit["count"]) for hit in result["matches"]], [(i, 1) for i in range(1, 51)])
+
+    def test_one_rare_line_among_many_similar_ones_is_shown(self):
+        routine = b"10:%02d:%02d warning: retry %d for %s\nstep %d done\n"
+        lines = [routine % (i // 60 % 60, i % 60, i, str(uuid5(NAMESPACE_URL, str(i))).encode(), i) for i in range(20_000)]
+        rare = b"11:06:07 warning: queue is almost full\n"
+        lines.insert(13_000, rare)
+        self.write("a/run", b"".join(lines))
+        self.write("b/run", b"warning: retry 7 for %s\n" % str(NAMESPACE_URL).encode())
+        result = self.search("warning")
+        self.assertTrue(result["complete"])
+        self.assertEqual([(hit["path"], hit["count"]) for hit in result["matches"]],
+                         [("a/run", 20_000), ("a/run", 1), ("b/run", 1)])
+        self.assertEqual(result["matches"][1]["excerpt"], rare.decode().strip())
+        self.assertEqual(self.read("a/run", result["matches"][1]["offset"])["text"][:len(rare)], rare.decode())
+        self.assertIn("shown once", result["note"])
+        self.assertEqual((result["total_matches"], result["files_with_matches"]), (20_002, 2))
+        self.assertEqual(result["matches_per_file"], {"a/run": 20_001, "b/run": 1})
+
+    def test_capped_search_keeps_rare_kinds_and_says_that_it_is_capped(self):
+        def word(i):
+            return "".join(chr(ord("a") + int(digit)) for digit in str(i))
+
+        lines = [f"error in {word(i)}" for i in range(60)] * 2
+        lines.insert(90, "error: only once")
+        self.write("run", "\n".join(lines).encode())
+        result = self.search("error", "run")
         self.assertFalse(result["complete"])
-        self.assertIn("matches", result["incomplete_reasons"])
-        self.assertEqual([hit["line"] for hit in result["matches"]], list(range(1, 51)))
+        self.assertEqual(result["incomplete_reasons"], ["matches"])
+        self.assertIn("CAPPED: only 50 of at least 61 are shown", result["note"])
+        self.assertIn("Do not conclude", result["note"])
+        self.assertEqual(result["matches_per_file"], {"run": 121})
+        self.assertEqual(len(result["matches"]), 50)
+        self.assertIn(("error: only once", 1), [(hit["excerpt"], hit["count"]) for hit in result["matches"]])
+
+    def test_kinds_that_continue_alike_are_merged_when_there_are_too_many(self):
+        lines = [f"job {word} warning: slow reply from the node named {word}" for word in map("".join, permutations("abcdefgh", 5))]
+        lines.insert(4_500, "job a warning: queue is almost full")
+        self.write("run", "\n".join(lines).encode())
+        for newest_first in (False, True):
+            with self.subTest(newest_first=newest_first):
+                result = self.search("warning", newest_first=newest_first)
+                self.assertEqual({(hit["line"], hit["count"]) for hit in result["matches"]},
+                                 {(len(lines) if newest_first else 1, len(lines) - 1), (4_501, 1)})
+                self.assertEqual((result["complete"], result["incomplete_reasons"]), (False, ["matches"]))
+                self.assertIn("CAPPED: more than 50 different kinds", result["note"])
+
+    def test_more_kinds_than_can_be_remembered_are_still_counted(self):
+        from tools import search_logs
+
+        self.write("run", b"error a\nerror b\nerror c\n" * 20)
+        for newest_first, expected in ((False, ["error a", "error b"]), (True, ["error c", "error b"])):
+            with self.subTest(newest_first=newest_first), patch(f"{search_logs.__module__}.SEARCH_MAX_KINDS", 2):
+                result = self.search("error", "run", newest_first)
+                self.assertEqual([hit["excerpt"] for hit in result["matches"]], expected)
+                self.assertEqual((result["complete"], result["total_matches"]), (False, 60))
+
+    def test_newest_first_orders_by_file_time_and_prefers_the_last_lines(self):
+        for path, modified in (("b", 100), ("a", 300), ("c", 200)):
+            os.utime(self.write(path, b"event one\nevent two\n"), (modified, modified))
+        result = self.search("event", newest_first=True)
+        self.assertEqual([(hit["path"], hit["line"]) for hit in result["matches"]],
+                         [("a", 2), ("a", 1), ("c", 2), ("c", 1), ("b", 2), ("b", 1)])
+        os.utime(self.write("a", b"event 1\n" * 60), (300, 300))
+        self.assertEqual(self.search("event 1", "a")["matches"][0]["line"], 1)
+        self.assertEqual(self.search("event 1", "a", newest_first=True)["matches"][0]["line"], 60)
 
     def test_serialized_result_cap_counts_json_escaping(self):
-        self.write("run", (b"hit" + b"\x01" * 509 + b"\n") * 50)
+        self.write("run", b"".join(b"hit" + b"\x01" * i + b"\n" for i in range(460, 510)))
         result = self.search("hit", "run")
         encoded = json.dumps(result, separators=(",", ":")).encode("utf-8")
         self.assertLessEqual(len(encoded), 32 * 1024)
         self.assertFalse(result["complete"])
         self.assertIn("response_bytes", result["incomplete_reasons"])
+        self.assertIn("CAPPED", result["note"])
         self.assertGreater(len(result["matches"]), 0)
         self.assertLess(len(result["matches"]), 50)
+
+    def test_counts_per_file_stay_within_the_result_limit(self):
+        for i in range(60):
+            self.write(f"{i:03}{'x' * 200}/{'y' * 200}", b"hit\n")
+        result = self.search("hit")
+        self.assertLessEqual(len(json.dumps(result, separators=(",", ":"))), 32 * 1024)
+        self.assertEqual((result["files_with_matches"], result["total_matches"]), (60, 60))
+        self.assertLess(len(result["matches_per_file"]), 60)
+        self.assertEqual([(hit["count"], hit["path"][:3]) for hit in result["matches"]], [(60, "000")])
 
     def test_early_eof_is_incomplete_when_the_file_shrinks_after_open(self):
         log = self.write("run", b"hit\n")
@@ -239,6 +316,7 @@ class SearchLogsTests(unittest.TestCase):
         self.assertEqual([hit["path"] for hit in result["matches"]], ["a.log"])
         self.assertFalse(result["complete"])
         self.assertIn("scan_bytes", result["incomplete_reasons"])
+        self.assertIn("INCOMPLETE: part of the text was not searched", result["note"])
 
     def test_early_eof_does_not_complete_a_later_file_cut_off_mid_line(self):
         from tools import search_logs

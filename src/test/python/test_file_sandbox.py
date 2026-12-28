@@ -319,8 +319,10 @@ class SandboxWorkerTests(unittest.TestCase):
         private.cleanup.assert_called_once_with()
 
     def test_search_timeout_and_invalid_payloads_cleanup_without_host_fallback(self):
-        valid_hit = {"path": "run.log", "line": 1, "offset": 0, "excerpt": "hit"}
-        valid = {"matches": [valid_hit], "complete": True, "skipped": {}, "incomplete_reasons": []}
+        valid_hit = {"path": "run.log", "line": 1, "offset": 0, "excerpt": "hit", "count": 1}
+        valid = {"note": "", "matches": [valid_hit], "total_matches": 1, "files_with_matches": 1,
+                 "matches_per_file": {}, "complete": True, "skipped": {}, "incomplete_reasons": []}
+        self.assertTrue(SRTWorker._validate_search(valid, {"path": "."}))
         for name, failure in (
             ("timeout", TimeoutError()),
             ("invalid line", {**valid, "matches": [{**valid_hit, "line": True}]}),
@@ -328,6 +330,9 @@ class SandboxWorkerTests(unittest.TestCase):
             ("absolute path", {**valid, "matches": [{**valid_hit, "path": "/outside.log"}]}),
             ("oversized excerpt", {**valid, "matches": [{**valid_hit, "excerpt": "é" * 257}]}),
             ("invalid coverage", {**valid, "complete": 1}),
+            ("invalid count", {**valid, "matches": [{**valid_hit, "count": 0}]}),
+            ("invalid note", {**valid, "note": None}),
+            ("invalid counts per file", {**valid, "matches_per_file": {"run.log": "1"}}),
         ):
             process, private = Mock(), Mock()
             options = {"side_effect": failure} if isinstance(failure, Exception) else {"return_value": failure}

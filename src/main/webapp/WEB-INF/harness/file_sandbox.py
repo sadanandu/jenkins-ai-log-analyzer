@@ -23,7 +23,7 @@ from typing import Optional
 from file_worker import MEMORY_BYTES
 from tools import (
     MAX_OFFSET, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, SEARCH_MAX_EXCERPT_BYTES, SEARCH_MAX_HITS,
-    SEARCH_MAX_RESPONSE_BYTES, ReadResult, SearchResult, open_log_source, path_parts,
+    SEARCH_MAX_RESPONSE_BYTES, ReadResult, SearchHit, SearchResult, open_log_source, path_parts,
 )
 
 
@@ -413,8 +413,9 @@ class SRTWorker:
     def read(self, path: str, offset: int) -> ReadResult:
         return self._request({"op": "read", "path": path, "offset": offset}, self._validate_read)
 
-    def search_logs(self, query: str, path: str) -> SearchResult:
-        return self._request({"op": "search_logs", "query": query, "path": path}, self._validate_search)
+    def search_logs(self, query: str, path: str, newest_first: bool = False) -> SearchResult:
+        return self._request({"op": "search_logs", "query": query, "path": path, "newest_first": newest_first},
+                             self._validate_search)
 
     @staticmethod
     def _validate_read(result: dict, request: dict) -> bool:
@@ -426,7 +427,7 @@ class SRTWorker:
 
     @staticmethod
     def _validate_search(result: dict, request: dict) -> bool:
-        if result.keys() != {"matches", "complete", "skipped", "incomplete_reasons"}:
+        if result.keys() != SearchResult.__required_keys__:
             return False
         matches, complete = result["matches"], result["complete"]
         skipped, reasons = result["skipped"], result["incomplete_reasons"]
@@ -434,11 +435,15 @@ class SRTWorker:
                 and type(complete) is bool and isinstance(skipped, dict) and isinstance(reasons, list)
                 and complete == (not reasons)
                 and all(isinstance(reason, str) for reason in reasons)
-                and all(type(count) is int and count > 0 for count in skipped.values())):
+                and isinstance(result["note"], str) and isinstance(result["matches_per_file"], dict)
+                and all(type(result[key]) is int for key in ("total_matches", "files_with_matches"))
+                and all(type(count) is int and count > 0
+                        for count in (*skipped.values(), *result["matches_per_file"].values()))):
             return False
         selected = path_parts(request["path"], allow_directory=True)
         for hit in matches:
-            if not (isinstance(hit, dict) and hit.keys() == {"path", "line", "offset", "excerpt"}
+            if not (isinstance(hit, dict) and hit.keys() == SearchHit.__required_keys__
+                    and type(hit["count"]) is int and hit["count"] > 0
                     and type(hit["line"]) is int and hit["line"] > 0
                     and type(hit["offset"]) is int and 0 <= hit["offset"] <= MAX_OFFSET
                     and isinstance(hit["excerpt"], str)):

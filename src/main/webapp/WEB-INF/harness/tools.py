@@ -6,6 +6,7 @@ import os
 import re
 import stat
 import sys
+from collections import Counter
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
@@ -29,11 +30,17 @@ PRIVATE_NAMES = frozenset({
 SEARCH_MAX_BYTES = 64 * 1024 * 1024
 SEARCH_MAX_ENTRIES = 10_000
 SEARCH_MAX_HITS = 50
+SEARCH_MAX_KINDS = 5_000
+SEARCH_KIND_CHARS = 30
+SEARCH_MAX_FILE_COUNT_BYTES = 8 * 1024
 SEARCH_MAX_RESPONSE_BYTES = 32 * 1024
 SEARCH_MAX_LINE_BYTES = 64 * 1024
 SEARCH_MAX_EXCERPT_BYTES = 512
 SEARCH_MAX_QUERY_BYTES = 1024
 SEARCH_TIMEOUT = 3.0
+# Lines that are the same apart from words with digits, such as times, sizes and identifiers, are one kind of line.
+# The first alternative is a UUID, because some of its parts have no digit.
+VARIABLE_WORD = re.compile(r"\b[0-9a-fA-F]{8}-[0-9a-fA-F-]{27}\b|\b[^\W\d]*\d\w*")
 
 
 class SearchHit(TypedDict):
@@ -41,10 +48,15 @@ class SearchHit(TypedDict):
     line: int
     offset: int
     excerpt: str
+    count: int
 
 
 class SearchResult(TypedDict):
+    note: str
     matches: list[SearchHit]
+    total_matches: int
+    files_with_matches: int
+    matches_per_file: dict[str, int]
     complete: bool
     skipped: dict[str, int]
     incomplete_reasons: list[str]
@@ -368,15 +380,22 @@ def _excerpt(line: str, position: int) -> str:
 
 
 class _Search:
-    def __init__(self, pattern: re.Pattern):
+    """Scan every line, count all matches, and choose what to show only at the end."""
+
+    def __init__(self, pattern: re.Pattern, newest_first: bool):
         self.pattern = pattern
+        self.newest_first = newest_first
         self.deadline = monotonic() + SEARCH_TIMEOUT
         self.bytes_left = SEARCH_MAX_BYTES
         self.entries_left = SEARCH_MAX_ENTRIES
-        self.matches: list[SearchHit] = []
+        self.scanned = 0
+        self.total = 0
+        self.per_file: Counter[str] = Counter()
+        self.lines: list[tuple] = []  # The first matches one by one, for a search that has only a few.
+        self.kinds: dict[str, tuple[int, tuple]] = {}  # The number of lines of each kind, and one of them.
+        self.coarse = False  # Whether there were too many kinds, so that lines need only continue alike from the match.
         self.skipped: dict[str, int] = {}
         self.reasons: set[str] = set()
-        self.hit_bytes = 0
 
     def expired(self) -> bool:
         if monotonic() < self.deadline:
@@ -384,30 +403,50 @@ class _Search:
         self.reasons.add("deadline")
         return True
 
-    def add_hit(self, path: str, number: int, offset: int, line: bytes) -> None:
+    def add_hit(self, path: str, modified: int, number: int, offset: int, line: bytes) -> None:
         contents = line.decode("utf-8", errors="replace")
         match = self.pattern.search(contents)
         if match is None:
             return
-        if len(self.matches) == SEARCH_MAX_HITS:
+        self.total += 1
+        self.per_file[path] += 1
+        start = max(0, match.start() - SEARCH_MAX_EXCERPT_BYTES)
+        text = contents[start:match.start() + SEARCH_MAX_EXCERPT_BYTES]
+        order = (modified if self.newest_first else 0, self.scanned, number)
+        hit = (order, path, number, offset, text, match.start() - start)
+        if len(self.lines) < SEARCH_MAX_HITS:
+            self.lines.append(hit)
+        self.add_kind(1, hit)
+        if len(self.kinds) > SEARCH_MAX_HITS and not self.coarse:
+            self.coarse = True
             self.reasons.add("matches")
-            return
-        hit = SearchHit(path=path, line=number, offset=offset, excerpt=_excerpt(contents, match.start()))
-        size = len(json.dumps(hit, separators=(",", ":"))) + 1
-        if self.hit_bytes + size >= SEARCH_MAX_RESPONSE_BYTES:
-            self.reasons.add("response_bytes")
-            return
-        self.hit_bytes += size
-        self.matches.append(hit)
+            kinds, self.kinds = self.kinds, {}
+            for count, shown in kinds.values():
+                self.add_kind(count, shown)
 
-    def scan(self, fd: int, size: int, path: str) -> None:
-        # Provisional hits from a file are dropped if a later chunk contains NUL.
-        original_count, original_bytes = len(self.matches), self.hit_bytes
-        original_reasons = self.reasons.copy()
+    def add_kind(self, lines: int, hit: tuple) -> None:
+        text, position = hit[-2:]
+        if self.coarse:
+            kind = VARIABLE_WORD.sub("#", text[position:position + 2 * SEARCH_KIND_CHARS])[:SEARCH_KIND_CHARS]
+        else:
+            kind = VARIABLE_WORD.sub("#", text)
+        # Insert again, so that the kind seen longest ago is always the first.
+        count, shown = self.kinds.pop(kind, (0, hit))
+        self.kinds[kind] = count + lines, max(shown, hit) if self.newest_first else shown
+        if len(self.kinds) > SEARCH_MAX_KINDS:
+            self.reasons.add("matches")
+            del self.kinds[next(iter(self.kinds)) if self.newest_first else kind]
+
+    def scan(self, fd: int, info: os.stat_result, path: str) -> None:
+        size = info.st_size
+        limit = min(size, self.bytes_left)
+        for position in range(0, limit, SEARCH_MAX_LINE_BYTES):
+            if b"\0" in os.pread(fd, min(SEARCH_MAX_LINE_BYTES, limit - position), position):
+                raise ExcludedLog("binary", "The selected target contains binary data.")
+        self.scanned += 1
         position, line_start, number = 0, 0, 1
         partial = b""
         overlong = early_eof = False
-        limit = min(size, self.bytes_left)
         while position < limit and not self.expired():
             chunk = os.pread(fd, min(SEARCH_MAX_LINE_BYTES, limit - position), position)
             if not chunk:
@@ -416,13 +455,6 @@ class _Search:
                 break
             self.bytes_left -= len(chunk)
             position += len(chunk)
-            if b"\0" in chunk:
-                del self.matches[original_count:]
-                self.hit_bytes = original_bytes
-                self.reasons = original_reasons
-                raise ExcludedLog("binary", "The selected target contains binary data.")
-            if {"matches", "response_bytes"} & self.reasons:
-                continue
             segments = chunk.split(b"\n")
             chunk_offset = position - len(chunk)
             for index, segment in enumerate(segments):
@@ -436,8 +468,8 @@ class _Search:
                 line_size = len(partial) if not overlong else SEARCH_MAX_LINE_BYTES + 2
                 if overlong or line_size - partial.endswith(b"\r") > SEARCH_MAX_LINE_BYTES:
                     self.reasons.add("long_line")
-                elif not {"matches", "response_bytes"} & self.reasons:
-                    self.add_hit(path, number, line_start, partial.removesuffix(b"\r"))
+                else:
+                    self.add_hit(path, info.st_mtime_ns, number, line_start, partial.removesuffix(b"\r"))
                 # The byte count of a terminated line includes the pieces
                 # already consumed in earlier chunks, even for long lines.
                 chunk_offset += len(segment) + 1
@@ -447,28 +479,67 @@ class _Search:
                 overlong = False
         if position == limit < size:
             self.reasons.add("scan_bytes")
-        if "deadline" in self.reasons or {"matches", "response_bytes"} & self.reasons:
+        if "deadline" in self.reasons:
             return
         if position == size or early_eof:
             if overlong or len(partial) > SEARCH_MAX_LINE_BYTES:
                 self.reasons.add("long_line")
             elif partial:
-                self.add_hit(path, number, line_start, partial)
+                self.add_hit(path, info.st_mtime_ns, number, line_start, partial)
 
     def result(self) -> SearchResult:
+        """Show each line of a small result, or else one line of each kind. If there are too many, the rarest matter most."""
+        grouped = self.total > SEARCH_MAX_HITS
+        found = list(self.kinds.values()) if grouped else [(1, hit) for hit in self.lines]
+        found.sort(key=lambda item: item[1], reverse=self.newest_first)
+        chosen = sorted(found, key=lambda item: item[0])[:SEARCH_MAX_HITS]
+        if len(chosen) < len(found):
+            self.reasons.add("matches")
+        per_file, size = {}, 0
+        for path, count in self.per_file.most_common() if grouped or self.reasons else ():
+            size += len(json.dumps(path)) + 12
+            if size > SEARCH_MAX_FILE_COUNT_BYTES:
+                break
+            per_file[path] = count
         while True:
-            result = SearchResult(matches=self.matches, complete=not self.reasons,
-                                  skipped=self.skipped, incomplete_reasons=sorted(self.reasons))
+            matches = [
+                SearchHit(path=path, line=number, offset=offset, excerpt=_excerpt(text, position), count=count)
+                for count, (_, path, number, offset, text, position)
+                in sorted(chosen, key=lambda item: item[1], reverse=self.newest_first)
+            ]
+            result = SearchResult(
+                note=self.note(grouped, len(chosen), len(found)), matches=matches, total_matches=self.total,
+                files_with_matches=len(self.per_file), matches_per_file=per_file, complete=not self.reasons,
+                skipped=self.skipped, incomplete_reasons=sorted(self.reasons),
+            )
             if len(json.dumps(result, separators=(",", ":"))) <= SEARCH_MAX_RESPONSE_BYTES:
                 return result
             self.reasons.add("response_bytes")
-            self.matches.pop()
+            chosen.pop()
+
+    def note(self, grouped: bool, shown: int, found: int) -> str:
+        """Say in words what this result does not cover, because a flag alone is easily missed."""
+        parts = []
+        if self.reasons - {"matches", "response_bytes"}:
+            parts.append("INCOMPLETE: part of the text was not searched, so matches can be missing and counts are minimums.")
+        if self.coarse:
+            parts.append(f"CAPPED: more than {SEARCH_MAX_HITS} different kinds of lines match. Each line shown stands for all "
+                         "lines that continue alike from the match, and count says how many there are.")
+        elif grouped:
+            parts.append("Lines that differ only in words with digits are shown once, and count says how many there are. "
+                         "If those numbers matter, search for the values.")
+        if shown < found:
+            parts.append(f"CAPPED: only {shown} of at least {found} are shown, the least frequent ones.")
+        if self.reasons:
+            parts.append("Do not conclude from this search that something is absent, is the only one, or how often it "
+                         "occurs. Search again with a narrower path or pattern.")
+        return " ".join(parts)
 
 
-def search_logs(root: LogDirectory | LogFile, query: str, path: str) -> SearchResult:
+def search_logs(root: LogDirectory | LogFile, query: str, path: str, newest_first: bool = False) -> SearchResult:
     """Search one file or a bounded set of files relative to an open log root."""
     path = "/".join(path_parts(path, allow_directory=True)) or "."
-    search = _Search(search_pattern(query))
+    search = _Search(search_pattern(query), newest_first)
     pending = [path]
     while pending and not search.expired():
         target = pending.pop()
@@ -498,8 +569,6 @@ def search_logs(root: LogDirectory | LogFile, query: str, path: str) -> SearchRe
                     for name in reversed(names):
                         if _protected(name):
                             search.skipped["protected"] = search.skipped.get("protected", 0) + 1
-                        elif name.startswith("."):
-                            search.skipped["hidden"] = search.skipped.get("hidden", 0) + 1
                         else:
                             child = name if target == "." else f"{target}/{name}"
                             if len(os.fsencode(child)) <= MAX_PATH_BYTES:
@@ -507,7 +576,7 @@ def search_logs(root: LogDirectory | LogFile, query: str, path: str) -> SearchRe
                             else:
                                 search.reasons.add("unreadable")
                 else:
-                    search.scan(fd, info.st_size, target)
+                    search.scan(fd, info, target)
         except ExcludedLog as error:
             if explicit:
                 raise
@@ -516,6 +585,6 @@ def search_logs(root: LogDirectory | LogFile, query: str, path: str) -> SearchRe
             if explicit:
                 raise
             search.reasons.add("unreadable")
-        if search.reasons & {"scan_bytes", "matches", "response_bytes"}:
+        if "scan_bytes" in search.reasons:
             break
     return search.result()

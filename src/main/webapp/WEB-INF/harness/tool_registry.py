@@ -33,7 +33,9 @@ SEARCH_TOOL = {
     "description": (
         "Find log lines matching a case-sensitive Python regular expression. Search a file or recurse over a directory. "
         "Use '.' to discover evidence anywhere in the approved log directory. Each hit has a path, line number, "
-        "byte offset for read, and an excerpt. If complete is false, narrow the path or pattern to continue."
+        "byte offset for read, and an excerpt. Up to 50 matches are listed one by one. If there are more, lines that "
+        "differ only in words with digits are shown once with their count, and matches_per_file shows where they are. "
+        "If complete is false, the note says what is missing: narrow the path or pattern to continue."
     ),
 }
 SEARCH_INPUT_SCHEMA = {
@@ -41,6 +43,10 @@ SEARCH_INPUT_SCHEMA = {
     "properties": {
         "query": {"type": "string", "description": "Nonempty, single-line Python regular expression."},
         "path": {"type": "string", "description": "Root-relative file or directory path, or '.' for the root."},
+        "newest_first": {
+            "type": "boolean",
+            "description": "List and prefer the last matches of the most recently written files, instead of the first.",
+        },
     },
     "required": ["query", "path"],
     "additionalProperties": False,

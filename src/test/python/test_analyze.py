@@ -138,7 +138,7 @@ class AnalyzeTests(unittest.TestCase):
         self.assertIsNone(error)
         self.assertIn("No MCP server is configured, so only the build log was used.", text)
         self.assertIn("1. Root cause: boom [redacted]", text)
-        self.worker.search_logs.assert_called_once_with("ERROR", ".")
+        self.worker.search_logs.assert_called_once_with("ERROR", ".", False)
         self.worker.read.assert_called_with("console-001.log", 3)
         self.assertEqual([record["event"] for record in records], ["mcp", "model", "tool", "tool", "model"])
         headers, first = requests[0]
@@ -276,7 +276,7 @@ class ToolTurnTests(unittest.TestCase):
             {"path": "."}, {"query": "hit"}, {"query": "hit", "path": ".", "offset": 0},
             {"query": 3, "path": "."}, {"query": "hit", "path": 3},
             {"query": "hit", "path": "logs/../run"}, {"query": "hit", "path": "/outside"},
-            {"query": "[", "path": "."}, '{"query":"hit","path":".","path":"run"}',
+            {"query": "[", "path": "."}, {"query": "hit", "path": ".", "newest_first": 1}, '{"query":"hit","path":".","path":"run"}',
         ):
             with self.subTest(arguments=arguments):
                 output, failed = turn.run("search_logs", arguments)
