@@ -27,6 +27,7 @@ from tools import MAX_REQUEST_BYTES
 MAX_MODEL_REQUESTS = MAX_TOOL_CALLS + 5
 MAX_TOOL_CHARS = 300_000
 MODEL_TIMEOUT = 300.0
+MIN_SECRET_CHARS = 16
 
 
 class AnalysisError(Exception):
@@ -40,7 +41,8 @@ def _now() -> str:
 class Analysis:
     def __init__(self, settings: dict):
         self.settings = settings
-        self.secrets = [secret for secret in (settings["apiKey"], settings["mcpToken"]) if secret]
+        # Shorter keys are placeholders such as "ollama", which are also ordinary words in logs and reports.
+        self.secrets = [key for key in (settings["apiKey"], settings["mcpToken"]) if len(key) >= MIN_SECRET_CHARS]
         self.options: dict = {"model": settings["model"]}
         self.tool_chars = 0
 
@@ -149,7 +151,11 @@ class Analysis:
             try:
                 if len(arguments) > MAX_REQUEST_BYTES:
                     raise RemoteError("The arguments are too long.")
-                output, failed = self.mcp.call(name, parse_object(arguments.encode()))
+                try:
+                    parsed = parse_object(arguments.encode())
+                except (RemoteError, UnicodeError):
+                    raise RemoteError("Invalid JSON arguments.") from None
+                output, failed = self.mcp.call(name, parsed)
             except Exception as error:  # As in connect_mcp.
                 output, failed = f"Error: {error if isinstance(error, RemoteError) else 'invalid reply'}", True
         else:

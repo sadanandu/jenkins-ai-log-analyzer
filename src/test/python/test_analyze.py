@@ -19,7 +19,7 @@ from remote import McpClient, RemoteError  # noqa: E402
 from tool_dispatch import MAX_TOOL_CALLS, ToolTurn  # noqa: E402
 from tool_registry import ToolRegistry  # noqa: E402
 
-KEY, TOKEN = "model-key-1", "mcp-token-1"
+KEY, TOKEN = "model-key-123456", "mcp-token-123456"
 PAGE = {"header": "h", "text": f"ERROR: boom {TOKEN}", "footer": "f", "next_offset": None}
 
 
@@ -150,6 +150,10 @@ class AnalyzeTests(unittest.TestCase):
         self.assertEqual(roles[2:], [("assistant", None), ("tool", "c0"), ("tool", "c1")])
         self.assertNotIn(TOKEN, json.dumps(requests[1][1]))
 
+    def test_placeholder_keys_are_not_redacted(self):
+        settings = {"model": "m", "apiKey": "ollama", "mcpToken": "x" * analyze.MIN_SECRET_CHARS}
+        self.assertEqual(analyze.Analysis(settings).redact("ollama " + "x" * 16), "ollama [redacted]")
+
     def test_nothing_is_sent_if_the_sandbox_cannot_start_or_the_log_is_empty(self):
         broken = Mock(**{"read.side_effect": FileWorkerError("Install SRT")})
         text, error, _, requests = self.analyze([], worker=broken)
@@ -202,7 +206,8 @@ class AnalyzeTests(unittest.TestCase):
             with self.subTest(sse=sse):
                 server = mcp_server(self, sse=sse)
                 text, error, records, requests = self.analyze([
-                    call(("mcp_get_file", '{"path":"a"}'), ("mcp_delete_file", "{}"), ("mcp_unmarked", "{}")), say("done"),
+                    call(("mcp_get_file", '{"path":"a"}'), ("mcp_delete_file", "{}"), ("mcp_unmarked", "{}"),
+                         ("mcp_get_file", "{not json"), ("mcp_get_file", "[]")), say("done"),
                 ], mcp_url=server.url)
                 self.assertIsNone(error)
                 self.assertIn("available with 2 read-only tools", text)
@@ -211,7 +216,8 @@ class AnalyzeTests(unittest.TestCase):
                 called = [body["params"]["name"] for _, body in server.requests if body["method"] == "tools/call"]
                 self.assertEqual(called, ["get_file"])
                 self.assertEqual([message["content"] for message in requests[1][1]["messages"][3:]],
-                                 ["source\ncode [redacted]\n[image content omitted]"] + ["Error: Unknown tool."] * 2)
+                                 ["source\ncode [redacted]\n[image content omitted]"] + ["Error: Unknown tool."] * 2
+                                 + ["Error: Invalid JSON arguments."] * 2)
 
     def test_unavailable_mcp_server_leaves_the_log_analysis_working(self):
         def fixed(*reply):
@@ -232,7 +238,7 @@ class AnalyzeTests(unittest.TestCase):
 
     def test_mcp_results_are_bounded_and_errors_are_marked(self):
         server = mcp_server(self, results={
-            "get_file": {"content": [{"type": "text", "text": "x" * 50_000}]},
+            "get_file": {"content": [{"type": "text", "text": "x" * 120_000}]},
             "read": {"content": [{"type": "text", "text": "denied"}], "isError": True},
         })
         client = McpClient(server.url, TOKEN, "")
