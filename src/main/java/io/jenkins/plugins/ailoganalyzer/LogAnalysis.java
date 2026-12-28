@@ -25,7 +25,6 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -179,9 +178,12 @@ final class LogAnalysis {
                 return "The analysis did not finish within " + TIMEOUT_SECONDS + " seconds.";
             }
         } catch (IOException e) {
-            process.waitFor(5, TimeUnit.SECONDS); // it ended before it read its settings, and stderr says why
+            // it ended before it read its settings, and stderr says why
         } finally {
-            stop(process);
+            // stdin is closed now, on which the process stops its sandbox, cleans up and ends
+            if (!process.waitFor(5, TimeUnit.SECONDS)) {
+                process.destroyForcibly().waitFor();
+            }
         }
         String output = Files.readString(errors);
         if (!output.isBlank()) {
@@ -191,16 +193,6 @@ final class LogAnalysis {
                 ? null
                 : "The analysis process stopped with exit code " + process.exitValue()
                         + ". The Jenkins system log may have the reason.";
-    }
-
-    private static void stop(Process process) throws InterruptedException {
-        if (process.isAlive()) {
-            List<ProcessHandle> tree = process.descendants().toList();
-            process.destroy(); // SIGTERM, on which it stops its sandbox
-            process.waitFor(5, TimeUnit.SECONDS);
-            tree.forEach(ProcessHandle::destroyForcibly);
-            process.destroyForcibly().waitFor();
-        }
     }
 
     private static String script() throws IOException {
