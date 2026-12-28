@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "main/webapp/WEB-INF/harness"))
 
 import file_sandbox  # noqa: E402
 from file_worker import _no_network_filter  # noqa: E402
@@ -70,7 +70,8 @@ class LinuxSandboxTests(unittest.TestCase):
               patch.object(file_sandbox.subprocess, "run", return_value=SimpleNamespace(stdout=listing)) as run,
               patch.object(Path, "resolve", autospec=True, side_effect=lambda path, strict: path)):
             self.assertEqual(file_sandbox._linux_runtime_paths(self.python, self.stdlib, self.runtime),
-                             {libc, loader, self.seccomp, Path("/usr/bin/bash"), Path("/usr/bin/socat")})
+                             {libc, loader, self.seccomp, Path("/usr/bin/bash"), Path("/usr/bin/socat"),
+                              Path("/etc/ld.so.cache")})
             self.assertEqual([call.args[0] for call in run.call_args_list],
                              [["/usr/bin/ldd", binary] for binary in
                               (str(self.python), "/usr/bin/bash", "/usr/bin/socat")])

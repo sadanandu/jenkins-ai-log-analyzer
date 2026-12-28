@@ -21,7 +21,6 @@ from time import monotonic
 from typing import Optional
 
 from file_worker import MEMORY_BYTES
-from phoenix_tracer import trace_span
 from tools import (
     MAX_OFFSET, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, SEARCH_MAX_EXCERPT_BYTES, SEARCH_MAX_HITS,
     SEARCH_MAX_RESPONSE_BYTES, ReadResult, SearchResult, open_log_source, path_parts,
@@ -121,7 +120,8 @@ def _linux_runtime_paths(python: Path, stdlib: Path, runtime: Path) -> set[Path]
     seccomp = runtime.parent.parent / "vendor" / "seccomp" / "x64" / "apply-seccomp"
     if not seccomp.is_file() or not os.access(seccomp, os.X_OK):
         raise ValueError("Linux SRT requires its packaged x86-64 seccomp helper.")
-    libraries = {bash, socat, seccomp}
+    # Without its cache, the loader does not find libraries in configured directories such as /usr/local/lib.
+    libraries = {bash, socat, seccomp, Path("/etc/ld.so.cache")}
     for executable in (python, bash, socat, *modules):
         # Inspect only the fixed runtime programs and interpreter extensions.
         try:
@@ -293,6 +293,12 @@ class SRTWorker:
                     _reject_nested_mounts(source_fd)
                 init["network_namespace"] = os.readlink("/proc/self/ns/net")
                 filesystem = profile["filesystem"]
+                # SRT expands "/" to every top-level name. If that includes links such as /lib -> /usr/lib,
+                # it hides the dynamic loader again and nothing can start, so deny the real directories.
+                filesystem["denyRead"][:1] = [
+                    {"path": str(path), "literal": True} for path in sorted(Path("/").iterdir())
+                    if not path.is_symlink() and path.name not in ("proc", "dev", "sys")
+                ]
                 allowed = _linux_runtime_paths(python, stdlib, runtime) | {private}
                 filesystem["allowRead"] += [{"path": str(path), "literal": True} for path in sorted(allowed)]
                 filesystem["denyRead"] += [
@@ -349,38 +355,33 @@ class SRTWorker:
 
     def _start(self) -> None:
         self._check_identity()
-        with trace_span("CHAIN: Start file worker", "CHAIN", {
-            "harness.srt.outcome": "failed", "harness.srt.platform": sys.platform
-        }) as span:
-            if sys.platform != "darwin" and not (sys.platform == "linux" and platform.machine() == "x86_64"):
-                raise FileWorkerError("Sandboxed file tools require macOS or Linux x86-64.")
-            if self._private is None:
-                scratch = Path("/private/tmp") if sys.platform == "darwin" else Path("/tmp")
-                # Keep the SRT settings outside the live readable source.
-                scope = Path(str(self.source).casefold())
-                if scratch.is_relative_to(scope):
-                    scratch = Path(gettempdir()).resolve(strict=True)
-                    if Path(str(scratch).casefold()).is_relative_to(scope):
-                        raise FileWorkerError("No worker settings directory is available outside the approved logs.")
-                self._private = TemporaryDirectory(prefix="harness-srt-", dir=scratch)
-            private = Path(self._private.name)
-            python = Path(sys._base_executable).resolve(strict=True)
-            stdlib = Path(sysconfig.get_path("stdlib")).resolve(strict=True)
-            command, init = self._prepare_srt(python, stdlib, private)
-            self._launch(command, private)
-            os.set_blocking(self._process.stdin.fileno(), False)
-            os.set_blocking(self._process.stdout.fileno(), False)
-            ready = self._exchange(init, START_TIMEOUT)
-            pid = ready.get("pid")
-            if ready.keys() != {"ready", "pid"} or ready["ready"] is not True or type(pid) is not int or pid <= 0:
-                raise FileWorkerError("The file worker did not confirm the sandbox and log source.")
-            if sys.platform == "darwin":
-                if os.getpgid(pid) != self._process.pid:
-                    raise FileWorkerError("Could not identify the macOS file worker process.")
-                _check_darwin_memory(pid)
-                self._monitored_pid = pid
-            if span is not None:
-                span.set_attribute("harness.srt.outcome", "completed")
+        if sys.platform != "darwin" and not (sys.platform == "linux" and platform.machine() == "x86_64"):
+            raise FileWorkerError("Sandboxed file tools require macOS or Linux x86-64.")
+        if self._private is None:
+            scratch = Path("/private/tmp") if sys.platform == "darwin" else Path("/tmp")
+            # Keep the SRT settings outside the live readable source.
+            scope = Path(str(self.source).casefold())
+            if scratch.is_relative_to(scope):
+                scratch = Path(gettempdir()).resolve(strict=True)
+                if Path(str(scratch).casefold()).is_relative_to(scope):
+                    raise FileWorkerError("No worker settings directory is available outside the approved logs.")
+            self._private = TemporaryDirectory(prefix="harness-srt-", dir=scratch)
+        private = Path(self._private.name)
+        python = Path(sys._base_executable).resolve(strict=True)
+        stdlib = Path(sysconfig.get_path("stdlib")).resolve(strict=True)
+        command, init = self._prepare_srt(python, stdlib, private)
+        self._launch(command, private)
+        os.set_blocking(self._process.stdin.fileno(), False)
+        os.set_blocking(self._process.stdout.fileno(), False)
+        ready = self._exchange(init, START_TIMEOUT)
+        pid = ready.get("pid")
+        if ready.keys() != {"ready", "pid"} or ready["ready"] is not True or type(pid) is not int or pid <= 0:
+            raise FileWorkerError("The file worker did not confirm the sandbox and log source.")
+        if sys.platform == "darwin":
+            if os.getpgid(pid) != self._process.pid:
+                raise FileWorkerError("Could not identify the macOS file worker process.")
+            _check_darwin_memory(pid)
+            self._monitored_pid = pid
 
     def _exchange(self, request: dict, timeout: float) -> dict:
         assert self._process is not None

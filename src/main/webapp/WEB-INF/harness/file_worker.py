@@ -11,7 +11,7 @@ from pathlib import Path
 from tools import MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, open_live_log_source, read, search_logs
 
 
-CPU_SECONDS = 1
+CPU_SECONDS = 4
 MEMORY_BYTES = 128 * 1024 * 1024
 
 

@@ -10,7 +10,7 @@ from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "main/webapp/WEB-INF/harness"))
 
 from file_sandbox import (  # noqa: E402
     SOURCE_DIR, FileWorkerError, SRTWorker, worker_environment,
@@ -39,7 +39,8 @@ unreadable = {errno.ENOENT, errno.EACCES, errno.EPERM, errno.ENOTDIR}
 denied(lambda: open(outside).close(), unreadable)
 writes_denied = {errno.EACCES, errno.EPERM, errno.EROFS}
 denied(lambda: os.close(os.open(file, os.O_WRONLY)), writes_denied)
-denied(lambda: open(os.path.join(os.path.dirname(file), "new.log"), "x").close(), writes_denied)
+if single_file == "0" or sys.platform == "darwin":  # On Linux a single file sits in the sandbox's own tmpfs.
+    denied(lambda: open(os.path.join(os.path.dirname(file), "new.log"), "x").close(), writes_denied)
 if single_file == "1":
     denied(lambda: open(os.path.join(os.path.dirname(file), "run.log.1")).close(), unreadable)
 
@@ -71,11 +72,8 @@ class LiveSandboxTests(unittest.TestCase):
     def _require_srt_worker(self, root):
         probe = root / "sandbox-probe"
         probe.write_text("probe", encoding="utf-8")
-        try:
-            with closing(SRTWorker(root)) as worker:
-                self.assertEqual(worker.read(probe.name, 0)["text"], "probe")
-        except FileWorkerError as error:
-            raise unittest.SkipTest(f"live SRT worker unavailable on this platform: {error}") from error
+        with closing(SRTWorker(root)) as worker:
+            self.assertEqual(worker.read(probe.name, 0)["text"], "probe")
 
     def test_read_only_log_access_hides_host_files_and_blocks_network(self):
         with TemporaryDirectory() as directory:

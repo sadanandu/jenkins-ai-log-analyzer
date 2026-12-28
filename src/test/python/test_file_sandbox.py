@@ -5,6 +5,7 @@ import os
 import signal
 import subprocess
 import sys
+import sysconfig
 import tempfile
 import unittest
 from contextlib import contextmanager
@@ -12,7 +13,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "main/webapp/WEB-INF/harness"))
 
 from file_sandbox import (  # noqa: E402
     MEMORY_BYTES,
@@ -24,6 +25,8 @@ from file_sandbox import (  # noqa: E402
     worker_environment,
 )
 from tools import open_log_source  # noqa: E402
+
+sysconfig.get_config_vars()  # Cached here, because it fails on Linux while a test patches sys.platform.
 
 
 class SandboxWorkerTests(unittest.TestCase):
@@ -82,6 +85,10 @@ class SandboxWorkerTests(unittest.TestCase):
         profile = json.loads(Path(init["settings"]).read_text(encoding="utf-8"))
         self.assertIn({"path": str(lib), "literal": True}, profile["filesystem"]["allowRead"])
         self.assertIn({"path": init["settings"], "literal": True}, profile["filesystem"]["denyRead"])
+        denied = [Path(entry["path"]) for entry in profile["filesystem"]["denyRead"]]
+        self.assertTrue({path for path in Path("/").iterdir() if path.is_dir() and not path.is_symlink()}
+                        <= {*denied, Path("/proc"), Path("/dev")})
+        self.assertFalse([path for path in denied if path.is_symlink()])
         self.assertEqual(profile["network"]["allowedDomains"], [])
         self.assertFalse(profile["network"]["allowAllUnixSockets"])
         self.assertIsNone(self.worker._process)

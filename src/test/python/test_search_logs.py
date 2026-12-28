@@ -9,7 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "main/webapp/WEB-INF/harness"))
 
 from tools import open_log_root, read  # noqa: E402
 
@@ -273,8 +273,8 @@ class SearchLogsTests(unittest.TestCase):
         from tools import search_logs
 
         self.write("run", b"hit\n")
-        clock = iter((0.0, 1.0))
-        with patch(f"{search_logs.__module__}.monotonic", side_effect=lambda: next(clock, 1.0)):
+        clock = iter((0.0, 10.0))
+        with patch(f"{search_logs.__module__}.monotonic", side_effect=lambda: next(clock, 10.0)):
             result = self.search("hit", ".")
         self.assertEqual(result["matches"], [])
         self.assertFalse(result["complete"])

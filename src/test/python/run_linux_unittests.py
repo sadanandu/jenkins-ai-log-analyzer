@@ -37,9 +37,9 @@ def _unmount(directory: Path) -> None:
 
 
 def _run_inside_namespace() -> int:
-    repository = Path(__file__).resolve().parents[1]
-    sys.path.insert(0, str(repository / "src"))
-    suite = unittest.defaultTestLoader.discover(str(repository / "tests" / "unittests"))
+    repository = Path(__file__).resolve().parents[3]
+    sys.path.insert(0, str(repository / "src/main/webapp/WEB-INF/harness"))
+    suite = unittest.defaultTestLoader.discover(str(Path(__file__).resolve().parent))
     _patch_live_log_source(suite)
 
     return 0 if unittest.TextTestRunner(verbosity=1).run(suite).wasSuccessful() else 1
@@ -80,7 +80,7 @@ def _patch_live_log_source(suite) -> None:
 
 
 def _launch_namespace() -> int:
-    repository = Path(__file__).resolve().parents[1]
+    repository = Path(__file__).resolve().parents[3]
     command = [
         "bwrap",
         "--unshare-user",
