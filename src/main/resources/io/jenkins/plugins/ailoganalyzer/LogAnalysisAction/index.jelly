@@ -15,7 +15,7 @@
       <j:set var="problem" value="${it.problem}" />
       <j:choose>
         <j:when test="${running}">
-          <l:spinner text="Queued or analyzing the console log. This page updates itself." />
+          <l:spinner text="Queued or analyzing the logs. This page updates itself." />
         </j:when>
         <j:when test="${problem != null}">
           <div class="jenkins-alert jenkins-alert-danger" role="alert">${problem}</div>
@@ -30,6 +30,13 @@
         </j:if>
         <pre>${report}</pre>
         <p>An AI model wrote this. Check it against the log. To replace it with a new one, click ${it.displayName}.</p>
+      </j:if>
+      <j:set var="collection" value="${it.collection}" />
+      <j:if test="${collection != null}">
+        <details>
+          <summary>Log files from the workspace</summary>
+          <pre>${collection}</pre>
+        </details>
       </j:if>
       <j:if test="${runLog != null}">
         <details>

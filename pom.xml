@@ -20,6 +20,16 @@
     <jenkins.version>2.555.3</jenkins.version>
   </properties>
 
+  <dependencies>
+    <!-- Only PipelineWorkspaces uses it. Freestyle builds work without it. -->
+    <dependency>
+      <groupId>org.jenkins-ci.plugins.workflow</groupId>
+      <artifactId>workflow-api</artifactId>
+      <version>1429.v7a_1b_efb_a_f7c5</version>
+      <optional>true</optional>
+    </dependency>
+  </dependencies>
+
   <repositories>
     <repository>
       <id>repo.jenkins-ci.org</id>

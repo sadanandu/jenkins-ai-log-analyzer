@@ -23,11 +23,13 @@ public final class LogAnalysisAction implements Action {
     private final Run<?, ?> run;
     private final Path report;
     private final Path runLog;
+    private final Path collection;
 
     private LogAnalysisAction(Run<?, ?> run) {
         this.run = run;
         report = LogAnalysis.directory(run).resolve(LogAnalysis.REPORT);
         runLog = LogAnalysis.directory(run).resolve(LogAnalysis.RUN_LOG);
+        collection = LogAnalysis.directory(run).resolve(LogCollector.COLLECTION);
     }
 
     @Override
@@ -60,6 +62,11 @@ public final class LogAnalysisAction implements Action {
 
     public String getRunLog() throws IOException {
         return Files.exists(runLog) ? Files.readString(runLog) : null;
+    }
+
+    /** Which log files were collected when the build ended, and which were skipped and why, or null. */
+    public String getCollection() throws IOException {
+        return Files.exists(collection) ? Files.readString(collection) : null;
     }
 
     /** Why the latest analysis has no report, or null. */

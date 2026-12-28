@@ -1,7 +1,7 @@
 <?jelly escape-by-default='true'?>
 <j:jelly xmlns:j="jelly:core" xmlns:f="/lib/form">
   <f:section title="AI Log Analyzer">
-    <f:entry title="Chat Completions URL" field="url" description="Full URL of an OpenAI-compatible endpoint, ending in /chat/completions. Console logs are sent here.">
+    <f:entry title="Chat Completions URL" field="url" description="Full URL of an OpenAI-compatible endpoint, ending in /chat/completions. Console logs and collected log files are sent here.">
       <f:textbox />
     </f:entry>
     <f:entry title="Model" field="model" description="It must support tool calling.">
@@ -9,6 +9,12 @@
     </f:entry>
     <f:entry title="API key" field="apiKey" description="Leave empty for a server that needs no key.">
       <f:password />
+    </f:entry>
+    <f:entry field="collectFiles" description="Copies the log files that a build wrote in its workspaces into the build's directory when it ends, so that the model can read them. Their contents go to the model's provider when someone clicks Analyze Logs. Jenkins masks credentials only in the console log, not in files.">
+      <f:checkbox title="Collect log files from workspaces" />
+    </f:entry>
+    <f:entry title="Files to collect" field="filePatterns" description="Ant patterns relative to the workspace, separated by commas. Upper and lower case are the same. Applies to builds that end from now on. Leave empty for the default.">
+      <f:textbox />
     </f:entry>
     <f:entry title="MCP server URL" field="mcpUrl" description="Optional. Lets the model use this server's read-only tools, for example to read source code on GitHub. What they return is sent to the model.">
       <f:textbox />

@@ -9,15 +9,19 @@ import net.sf.json.JSONObject;
 import org.kohsuke.stapler.DataBoundSetter;
 import org.kohsuke.stapler.StaplerRequest2;
 
-/** Global settings for the model and the optional MCP server. */
+/** Global settings for the model, the log files to collect and the optional MCP server. */
 @Extension
 public final class ModelConfiguration extends GlobalConfiguration {
+
+    private static final String DEFAULT_FILE_PATTERNS = "**/*.log, **/*.out, **/*.txt, **/logs/**";
 
     private String url;
     private String model;
     private Secret apiKey;
     private String mcpUrl;
     private Secret mcpToken;
+    private boolean collectFiles = true;
+    private String filePatterns; // null for the default
 
     public ModelConfiguration() {
         load();
@@ -70,6 +74,25 @@ public final class ModelConfiguration extends GlobalConfiguration {
     @DataBoundSetter
     public void setMcpToken(Secret mcpToken) {
         this.mcpToken = mcpToken;
+    }
+
+    public boolean isCollectFiles() {
+        return collectFiles;
+    }
+
+    @DataBoundSetter
+    public void setCollectFiles(boolean collectFiles) {
+        this.collectFiles = collectFiles;
+    }
+
+    public String getFilePatterns() {
+        return filePatterns == null ? DEFAULT_FILE_PATTERNS : filePatterns;
+    }
+
+    @DataBoundSetter
+    public void setFilePatterns(String filePatterns) {
+        String patterns = Util.fixEmptyAndTrim(filePatterns);
+        this.filePatterns = DEFAULT_FILE_PATTERNS.equals(patterns) ? null : patterns;
     }
 
     @Override
