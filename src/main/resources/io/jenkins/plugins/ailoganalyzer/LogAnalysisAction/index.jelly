@@ -18,7 +18,7 @@
         <h2>Result</h2>
         <p>Written by an AI model. Check it against the log.</p>
         <j:if test="${it.excerpted}">
-          <div class="jenkins-alert jenkins-alert-warning">The log was too large to send whole. The model saw only excerpts: the start, lines around likely errors, and the end, with very long lines cut.</div>
+          <div class="jenkins-alert jenkins-alert-warning">The model did not see the whole log. Large logs are reduced to the start, lines around likely errors, and the end, and very long lines are cut.</div>
         </j:if>
         <pre>${it.answer}</pre>
       </j:if>

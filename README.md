@@ -47,8 +47,8 @@ Open a finished build and choose **AI Log Analysis**. The page is available to u
 
 ## Limits
 
-- Logs over 100,000 characters are shortened to the start, the lines around likely errors, and the end. Lines over 2,000 characters are cut. The page says when this happened.
+- Logs over 100,000 characters are shortened to the start, the lines around likely errors, and the end. If many lines look like errors, the earliest are kept. Lines over 2,000 characters are cut. The page says when this happened. Empty lines are always dropped.
 - Results are not saved. Copy the text if you want to keep it.
 - The page waits for the answer, up to 180 seconds. Change this with the Java system property `io.jenkins.plugins.ailoganalyzer.ModelConfiguration.timeoutSeconds`. A reverse proxy in front of Jenkins may give up sooner.
-- API keys do not work through a Jenkins proxy that needs a user name and password. This is a [limit of Java's HTTP client](https://bugs.openjdk.org/browse/JDK-8326949) noted in the Jenkins API.
+- If the Jenkins proxy has a user name, API keys are not sent, even to no-proxy hosts. This is a [limit of Java's HTTP client](https://bugs.openjdk.org/browse/JDK-8326949) noted in the Jenkins API.
 - The model can be wrong. Check its answer against the log.

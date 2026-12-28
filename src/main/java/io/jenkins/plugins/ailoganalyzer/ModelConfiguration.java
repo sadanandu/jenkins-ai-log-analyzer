@@ -13,7 +13,6 @@ import java.net.http.HttpResponse;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-import java.util.logging.Level;
 import java.util.logging.Logger;
 import jenkins.model.GlobalConfiguration;
 import jenkins.util.SystemProperties;
@@ -144,7 +143,7 @@ public final class ModelConfiguration extends GlobalConfiguration {
                         : content;
             }
         } catch (JSONException | IndexOutOfBoundsException e) {
-            LOGGER.log(Level.FINE, "Unexpected response", e);
+            // not the expected shape, so there is no answer
         }
         throw new AbortException("The model server returned a response without an answer.");
     }
