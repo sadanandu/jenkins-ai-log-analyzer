@@ -174,7 +174,7 @@ class LiveSandboxTests(unittest.TestCase):
     def _limited_worker_command(self, code):
         bootstrap = (
             f"import sys; sys.path.insert(0, {str(SOURCE_DIR)!r})\n"
-            "from file_worker import MEMORY_BYTES, MAX_RESPONSE_BYTES, enforce_limits, send\n"
+            "from file_worker import DARWIN_ADDRESS_BYTES, MEMORY_BYTES, MAX_RESPONSE_BYTES, enforce_limits, send\n"
             "enforce_limits()\n"
         )
         return [sys.executable, "-I", "-B", "-c", bootstrap + code]
@@ -199,13 +199,13 @@ class LiveSandboxTests(unittest.TestCase):
     def test_worker_refuses_new_mapping_over_memory_budget(self):
         subprocess.run(
             self._limited_worker_command(
-                "import errno, mmap, resource\n"
+                "import errno, mmap, resource, sys\n"
                 "soft, hard = resource.getrlimit(resource.RLIMIT_AS)\n"
                 "assert soft == hard and soft > 0 and soft != resource.RLIM_INFINITY\n"
                 "with mmap.mmap(-1, mmap.PAGESIZE) as page:\n"
                 "    page[0] = 42\n"
                 "try:\n"
-                "    mmap.mmap(-1, MEMORY_BYTES + mmap.PAGESIZE)\n"
+                "    mmap.mmap(-1, (DARWIN_ADDRESS_BYTES if sys.platform == 'darwin' else MEMORY_BYTES) + mmap.PAGESIZE)\n"
                 "except OSError as error:\n"
                 "    assert error.errno == errno.ENOMEM, error\n"
                 "else:\n"

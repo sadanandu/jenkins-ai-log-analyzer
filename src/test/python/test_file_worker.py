@@ -145,7 +145,7 @@ class FileWorkerLimitsTests(unittest.TestCase):
     def test_darwin_caps_new_mappings_before_serving_requests(self):
         startup_size = 500 * 1024 ** 3
         for previous, expected in (
-            ((resource.RLIM_INFINITY, resource.RLIM_INFINITY), startup_size + file_worker.MEMORY_BYTES),
+            ((resource.RLIM_INFINITY, resource.RLIM_INFINITY), startup_size + file_worker.DARWIN_ADDRESS_BYTES),
             ((startup_size + 4096, resource.RLIM_INFINITY), startup_size + 4096),
             ((startup_size + 4096, startup_size + 4096), startup_size + 4096),
         ):

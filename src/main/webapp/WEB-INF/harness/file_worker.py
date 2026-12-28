@@ -13,6 +13,9 @@ from tools import MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, open_live_log_source, r
 
 CPU_SECONDS = 4
 MEMORY_BYTES = 128 * 1024 * 1024
+# macOS malloc reserves address space in large blocks, so 128 MiB of growth fails at random there. The parent still
+# stops a worker whose physical memory footprint passes MEMORY_BYTES.
+DARWIN_ADDRESS_BYTES = 1024 * 1024 * 1024
 
 
 def _darwin_virtual_size() -> int:
@@ -46,7 +49,7 @@ def enforce_limits() -> None:
     if sys.platform == "darwin":
         inherited = resource.getrlimit(resource.RLIMIT_AS)
         # macOS counts large startup mappings. Limit growth beyond that baseline.
-        limit += _darwin_virtual_size()
+        limit = _darwin_virtual_size() + DARWIN_ADDRESS_BYTES
         for existing in inherited:
             if existing != resource.RLIM_INFINITY:
                 limit = min(limit, existing)
