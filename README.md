@@ -43,8 +43,8 @@ Under **Manage Jenkins > System > AI Log Analyzer**, set the URL of a server wit
 | Server | URL | Notes |
 | --- | --- | --- |
 | [OpenAI](https://developers.openai.com/api/docs/guides/migrate-to-responses) | `https://api.openai.com/v1/chat/completions` | GPT-6 Astra and GPT-6.1 Sol do not support tools on this API. From GPT-5.4 on, tools work only with reasoning off, which the plugin sets when the server asks for it. |
-| [Anthropic](https://platform.claude.com/docs/en/cli-sdks-libraries/libraries/openai-sdk) | `https://api.anthropic.com/v1/chat/completions` | |
-| [Ollama](https://docs.ollama.com/api/openai-compatibility) | `http://localhost:11434/v1/chat/completions` | Raise the [context length](https://docs.ollama.com/context-length), for example to 64000. The default is too small. |
+| [Anthropic](https://platform.claude.com/docs/en/cli-sdks-libraries/libraries/openai-sdk) | `https://api.anthropic.com/v1/chat/completions` | Anthropic describes it as mainly for testing and comparing models. |
+| [Ollama](https://docs.ollama.com/api/openai-compatibility) | `http://localhost:11434/v1/chat/completions` | The default [context length](https://docs.ollama.com/context-length) can be as low as 4k tokens. To fit all tool results of a long analysis, use `OLLAMA_CONTEXT_LENGTH=128000 ollama serve` with a model that supports it. This needs much more memory. Ollama advises at least 64000 for agents. |
 
 ### Optional: source code through the GitHub MCP server
 
@@ -75,7 +75,7 @@ Nothing else in Jenkins is changed. The button and the page need the **Job/Build
 
 ## Limits
 
-- An analysis can use 20 tool calls, 300,000 characters of tool results and 10 minutes. The Java system property `io.jenkins.plugins.ailoganalyzer.LogAnalysis.timeoutSeconds` changes the time. Two analyses run at once and others wait.
+- An analysis can use 20 tool calls, about 300,000 characters of tool results (some 100,000 tokens) and 10 minutes. The Java system property `io.jenkins.plugins.ailoganalyzer.LogAnalysis.timeoutSeconds` changes the time. Two analyses run at once and others wait.
 - One search covers up to 64 MB and returns 50 matches. The model has to narrow its search in larger or noisier logs, and can miss something.
 - The copy of the log is split into files of 8 MB, and lines over 16,000 characters are split too. Line numbers in a report can therefore differ from the console.
 - The temporary copy needs as much disk space as the log. It can be left behind in the temporary directory if Jenkins is killed while it is being written.
