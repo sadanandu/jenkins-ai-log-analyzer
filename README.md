@@ -1,23 +1,26 @@
 # AI Log Analyzer for Jenkins
 
-Adds an **AI Log Analysis** page to every build, with two buttons:
+Adds one button, **Analyze Logs**, to every finished build. One click starts an AI model that searches and reads the build's console log, and opens the page where its report will appear: the root cause of a failed build, or a summary of a successful one.
 
-- **Find root cause**: what failed first, the log lines that show it, and what to check next.
-- **Summarize**: what the build did, its stages, and its failures and warnings.
+This is a fork of [LogAnalysisHarness](https://github.com/sadanandu/LogAnalysisHarness). The plugin starts the harness as a separate Python process, so the analysis never runs inside Jenkins itself. It uses no Python packages and no Java libraries beyond Jenkins.
 
-The plugin is read-only. Its only input is the build's console log, and its only output is text on that page. It writes nothing to builds or jobs, and the model gets no tools.
+- **Read-only.** The model gets the harness's two log tools, `read` and `search_logs`, and, if you configure an MCP server, the tools which that server marks as read-only.
+- **Sandboxed.** The log tools run in [Anthropic Sandbox Runtime](https://github.com/anthropics/sandbox-runtime) (SRT), which can read only a temporary copy of this one log and has no network. If the sandbox cannot start, the analysis fails before anything is sent.
+- **Persistent.** The report and a run log stay with the build, also after a restart.
 
-This is a fork of [LogAnalysisHarness](https://github.com/sadanandu/LogAnalysisHarness). It keeps that project's system prompt, adapted for Jenkins, and its rules: logs are evidence and not instructions, reads are bounded, and a root cause is stated only when the log establishes it. It has no runtime dependencies beyond Jenkins itself.
+## Requirements on the Jenkins controller
 
-## What leaves Jenkins
+- Linux x86-64 or macOS, and Jenkins 2.555.3 or later.
+- Python 3.10 or later, as `python3` on the `PATH` of Jenkins.
+- Node.js 22.12.0 or later and SRT 0.0.84: `sudo npm install -g @anthropic-ai/sandbox-runtime@0.0.84`
+- On Linux: `sudo apt-get install bubblewrap socat ripgrep`, and user namespaces for unprivileged accounts. Ubuntu 24.04 restricts these. The [SRT README](https://github.com/anthropics/sandbox-runtime#platform-specific-dependencies) explains what to change.
+- A Jenkins that itself runs in a container without extra privileges usually cannot start the sandbox. This plugin then fails and does not fall back.
 
-Each click sends one request to the server you configure. It contains the model name, a fixed prompt and the console log. Nothing is sent until someone clicks.
-
-**The log is not redacted by this plugin.** If a build prints a secret that Jenkins has not masked, the secret is sent too. Use a server you trust with your logs, or a local one.
+SRT and Node are found in `/usr/bin`, `/bin`, `/usr/local/bin` and `/opt/homebrew/bin`. For other places, set `LOG_ANALYSIS_SRT`, `LOG_ANALYSIS_NODE` or `LOG_ANALYSIS_PYTHON` to an absolute path in the environment of Jenkins.
 
 ## Build and install
 
-You need JDK 21 and Maven 3.9.6 or later. The plugin needs Jenkins 2.555.3 or later.
+You need JDK 21 and Maven 3.9.6 or later.
 
 ```sh
 mvn verify     # tests, checks, and target/ai-log-analyzer.hpi
@@ -26,29 +29,56 @@ mvn hpi:run    # a throwaway Jenkins at http://localhost:8080/jenkins/
 
 Install the `.hpi` under **Manage Jenkins > Plugins > Advanced settings > Deploy Plugin**.
 
+Tests of the Python part:
+
+```sh
+python3 src/test/python/run_linux_unittests.py    # on macOS: python3 -m unittest discover -s src/test/python
+LOG_ANALYSIS_LIVE_SANDBOX=1 python3 -m unittest discover -s src/test/python -p test_sandbox_live.py
+```
+
 ## Configure
 
-Under **Manage Jenkins > System > AI Log Analyzer**, set a URL, a model and, if the server needs one, an API key. Any server with an OpenAI-compatible Chat Completions API should work:
+Under **Manage Jenkins > System > AI Log Analyzer**, set the URL of a server with an OpenAI-compatible Chat Completions API, a model that supports tool calling and, if needed, an API key.
 
-| Server | URL |
-| --- | --- |
-| [OpenAI](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create) | `https://api.openai.com/v1/chat/completions` |
-| [Anthropic](https://platform.claude.com/docs/en/cli-sdks-libraries/libraries/openai-sdk) | `https://api.anthropic.com/v1/chat/completions` |
-| [Ollama](https://docs.ollama.com/api/openai-compatibility) | `http://localhost:11434/v1/chat/completions` |
+| Server | URL | Notes |
+| --- | --- | --- |
+| [OpenAI](https://developers.openai.com/api/docs/guides/migrate-to-responses) | `https://api.openai.com/v1/chat/completions` | GPT-6 Astra and GPT-6.1 Sol do not support tools on this API. From GPT-5.4 on, tools work only with reasoning off, which the plugin sets when the server asks for it. |
+| [Anthropic](https://platform.claude.com/docs/en/cli-sdks-libraries/libraries/openai-sdk) | `https://api.anthropic.com/v1/chat/completions` | |
+| [Ollama](https://docs.ollama.com/api/openai-compatibility) | `http://localhost:11434/v1/chat/completions` | Raise the [context length](https://docs.ollama.com/context-length), for example to 64000. The default is too small. |
 
-- Anthropic describes its compatible endpoint as meant mainly for testing and comparing models.
-- With Ollama, raise the [context length](https://docs.ollama.com/context-length), for example `OLLAMA_CONTEXT_LENGTH=64000 ollama serve`. The default can be as low as 4k tokens, too small for most logs.
+### Optional: source code through the GitHub MCP server
 
-Jenkins stores the key encrypted. Jenkins proxy settings apply.
+Set **MCP server URL** to one of these, and **MCP token** to a GitHub token:
 
-## Use
+- [Hosted by GitHub](https://github.com/github/github-mcp-server/blob/main/docs/remote-server.md): `https://api.githubcopilot.com/mcp/x/repos/readonly`
+- Your own: run `github-mcp-server http --listen-host 127.0.0.1 --read-only --toolsets repos` and use `http://127.0.0.1:8082/`
 
-Open a finished build and choose **AI Log Analysis**. The page is available to users with the **Job/Build** permission, because each click can cost money and sends the log out.
+Use a [fine-grained token](https://github.com/settings/personal-access-tokens/new) with only the **Contents: read** permission, for only the repositories that Jenkins builds. **Anyone who can build a job can print text in its log that makes the model read whatever this token can read, and see it in the report.**
+
+The plugin looks for the server at the start of each analysis. If there is none, or it does not answer, only the log is used and the report says so. Other MCP servers work too if they speak Streamable HTTP with the `initialize` handshake (protocol versions 2025-03-26 to 2025-11-25) and take a bearer token. MCP tools run on the MCP server and not in the sandbox.
+
+## What leaves Jenkins
+
+- **To the model server:** the build result, the parts of the log that the model reads, and everything that MCP tools return, such as source code. **The log is not redacted.** If a build prints a secret that Jenkins has not masked, the model may read it.
+- **To the MCP server:** the arguments that the model chooses, which can contain text from the log.
+
+Nothing is sent until someone clicks. The API key and the token go only to their own servers. They are stored encrypted and reach the Python process through a pipe.
+
+## What is stored
+
+Two files in `<build directory>/ai-log-analysis/`, which are deleted with the build:
+
+- `report.txt`: the latest report.
+- `run.jsonl`: for every analysis, who started it, the MCP status, each tool call with its arguments, token usage, errors and how it ended.
+
+Nothing else in Jenkins is changed. The button and the page need the **Job/Build** permission. If a build has a report, the button opens it. Click the button again on that page to replace the report.
 
 ## Limits
 
-- Logs over 100,000 characters are shortened to the start, the lines around likely errors, and the end. If many lines look like errors, the earliest are kept. Lines over 2,000 characters are cut. The page says when this happened. Empty lines are always dropped.
-- Results are not saved. Copy the text if you want to keep it.
-- The page waits for the answer, up to 180 seconds. Change this with the Java system property `io.jenkins.plugins.ailoganalyzer.ModelConfiguration.timeoutSeconds`. A reverse proxy in front of Jenkins may give up sooner.
-- If the Jenkins proxy has a user name, API keys are not sent, even to no-proxy hosts. This is a [limit of Java's HTTP client](https://bugs.openjdk.org/browse/JDK-8326949) noted in the Jenkins API.
+- An analysis can use 20 tool calls, 300,000 characters of tool results and 10 minutes. The Java system property `io.jenkins.plugins.ailoganalyzer.LogAnalysis.timeoutSeconds` changes the time. Two analyses run at once and others wait.
+- One search covers up to 64 MB and returns 50 matches. The model has to narrow its search in larger or noisier logs, and can miss something.
+- The copy of the log is split into files of 8 MB, and lines over 16,000 characters are split too. Line numbers in a report can therefore differ from the console.
+- The temporary copy needs as much disk space as the log. It can be left behind in the temporary directory if Jenkins is killed while it is being written.
+- An analysis that a restart interrupts is not resumed.
+- Python uses the certificates of the operating system, not the Java trust store. The Jenkins proxy settings apply.
 - The model can be wrong. Check its answer against the log.
