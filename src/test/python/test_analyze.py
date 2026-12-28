@@ -20,6 +20,9 @@ from tool_dispatch import MAX_TOOL_CALLS, ToolTurn  # noqa: E402
 from tool_registry import ToolRegistry  # noqa: E402
 
 KEY, TOKEN = "model-key-123456", "mcp-token-123456"
+FOUND = {"note": "", "matches": [], "total_matches": 0, "files_with_matches": 0, "matches_per_file": {},
+         "complete": True, "skipped": {}, "incomplete_reasons": []}
+NO_FILES = {"collected": [], "skipped": {}, "problems": []}
 PAGE = {"header": "h", "text": f"ERROR: boom {TOKEN}", "footer": "f", "next_offset": None}
 
 
@@ -102,7 +105,7 @@ def mcp_server(test, *, sse=False, tools=None, results=None):
 
 
 class AnalyzeTests(unittest.TestCase):
-    def analyze(self, replies, *, log="log", worker=None, mcp_url="", result="FAILURE"):
+    def analyze(self, replies, *, log="log", worker=None, mcp_url="", result="FAILURE", files=None, collection=NO_FILES):
         """Run one analysis and return its report, run log records, and the model's requests."""
         replies = iter(replies)
 
@@ -111,12 +114,13 @@ class AnalyzeTests(unittest.TestCase):
             return reply if isinstance(reply, tuple) else (200, {}, json.dumps(reply).encode())
 
         server = Server(self, model)
-        self.worker = worker or Mock(**{"read.return_value": PAGE, "search_logs.return_value": {"matches": []}})
+        self.worker = worker or Mock(**{"read.return_value": PAGE, "search_logs.return_value": FOUND})
         with TemporaryDirectory() as directory:
             logs, report = Path(directory, "logs"), Path(directory, "report.txt")
-            logs.mkdir()
-            (logs / "console-001.log").write_text(log)
-            settings = {"logs": str(logs), "report": str(report), "result": result, "url": server.url, "model": "m",
+            for path, text in {"console/console-001.log": log, **(files or {})}.items():
+                (logs / path).parent.mkdir(parents=True, exist_ok=True)
+                (logs / path).write_text(text)
+            settings = {"logs": str(logs), "collection": collection, "report": str(report), "result": result, "url": server.url, "model": "m",
                         "apiKey": KEY, "proxy": "", "mcpUrl": mcp_url, "mcpToken": TOKEN, "mcpProxy": ""}
             output = StringIO()
             with patch.object(analyze, "SRTWorker", return_value=self.worker), redirect_stdout(output):
@@ -132,14 +136,14 @@ class AnalyzeTests(unittest.TestCase):
 
     def test_model_reads_the_log_through_tools_and_the_report_is_saved(self):
         text, error, records, requests = self.analyze([
-            call(("search_logs", '{"query":"ERROR","path":"."}'), ("read", '{"path":"console-001.log","offset":3}')),
+            call(("search_logs", '{"query":"ERROR","path":"."}'), ("read", '{"path":"console/console-001.log","offset":3}')),
             say(f"1. Root cause: boom {TOKEN}"),
         ])
         self.assertIsNone(error)
-        self.assertIn("No MCP server is configured, so only the build log was used.", text)
+        self.assertIn("No MCP server is configured, so only the build's logs were used.", text)
         self.assertIn("1. Root cause: boom [redacted]", text)
         self.worker.search_logs.assert_called_once_with("ERROR", ".", False)
-        self.worker.read.assert_called_with("console-001.log", 3)
+        self.worker.read.assert_called_with("console/console-001.log", 3)
         self.assertEqual([record["event"] for record in records], ["mcp", "model", "tool", "tool", "model"])
         headers, first = requests[0]
         self.assertEqual(headers["Authorization"], f"Bearer {KEY}")
@@ -160,6 +164,49 @@ class AnalyzeTests(unittest.TestCase):
         self.assertRegex(error, "sandbox .* could not start.*Install SRT")
         self.assertEqual((text, requests), (None, []))
         self.assertIn("empty", self.analyze([], log="")[1])
+
+    def test_workspace_files_are_listed_and_their_coverage_is_reported(self):
+        files = {"workspace/a/one.log": "1", "workspace/a/two.log": "22", "workspace/b.txt": "333"}
+        collection = {
+            "collected": [{"path": "workspace/a/one.log", "size": 1, "kept": 1},
+                          {"path": "workspace/b.txt", "size": 9000, "kept": 3}],
+            "skipped": {"binary": 2, "symbolic link": 1}, "problems": ["No files were collected from x."],
+        }
+        capped = {**FOUND, "complete": False, "incomplete_reasons": ["matches"], "total_matches": 70}
+        partly = {**FOUND, "complete": False, "incomplete_reasons": ["deadline"], "total_matches": 1,
+                  "matches_per_file": {"workspace/a/two.log": 1}}
+        worker = Mock(**{"read.return_value": PAGE, "search_logs.side_effect": [capped, partly, FOUND]})
+        text, error, records, requests = self.analyze([
+            call(("search_logs", '{"query":"x","path":"./workspace//a/","newest_first":true}')), say("done"),
+        ], worker=worker, files=files, collection=collection)
+        self.assertIsNone(error)
+        listing = requests[0][1]["messages"][1]["content"]
+        for line in ("- console/console-001.log (3 bytes)", "- workspace/a/one.log (1 bytes)",
+                     "- workspace/b.txt (3 bytes, only the start and end of 9000 bytes)", "Not collected: 2 x binary",
+                     "No files were collected from x."):
+            self.assertIn(line + "\n", listing + "\n")
+        self.assertIn("Workspace files: 3 collected, 3 skipped, 2 searched or read.\nNo files were collected from x.\n"
+                      "1 of 1 searches were incomplete (matches), so something can be missing", text)
+        record = [record for record in records if record["event"] == "tool"][0]
+        self.assertEqual([record[key] for key in ("complete", "reasons", "matches", "shown")], [False, ["matches"], 70, 0])
+
+        text = self.analyze([
+            call(("search_logs", '{"query":"x","path":"."}'), ("read", '{"path":"workspace/b.txt"}')), say("done"),
+        ], worker=worker, files=files)[0]
+        self.assertIn("2 searched or read", text)
+        self.assertIn("incomplete (deadline)", text)
+        text = self.analyze([call(("search_logs", '{"query":"x","path":"."}')), say("done")], worker=worker, files=files)[0]
+        self.assertIn("3 searched or read", text)
+        self.assertNotIn("incomplete", text)
+
+    def test_long_list_of_files_is_cut_with_a_count(self):
+        files = {f"workspace/{i:03}-{'x' * 200}.log": "1" for i in range(150)}
+        _, error, _, requests = self.analyze([say("done")], files=files)
+        self.assertIsNone(error)
+        lines = requests[0][1]["messages"][1]["content"].splitlines()
+        named = sum(line.startswith("- ") for line in lines)
+        self.assertLess(named, 100)
+        self.assertEqual(lines[-1], f"{151 - named} more files are not listed. search_logs covers them too.")
 
     def test_tool_errors_go_back_to_the_model(self):
         bad = [("read", '{"path":"../../etc/passwd"}'), ("read", '{"path":"/etc/passwd"}'), ("shell", "{}"),
@@ -233,7 +280,7 @@ class AnalyzeTests(unittest.TestCase):
             with self.subTest(url=url):
                 text, error, records, requests = self.analyze([say("done")], mcp_url=url)
                 self.assertIsNone(error)
-                self.assertRegex(text, f"MCP server was not available .*{reason}.* only the build log was used")
+                self.assertRegex(text, f"MCP server was not available .*{reason}.* only the build's logs were used")
                 self.assertEqual(len(requests[0][1]["tools"]), 2)
 
     def test_mcp_results_are_bounded_and_errors_are_marked(self):

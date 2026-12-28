@@ -1,4 +1,4 @@
 <?jelly escape-by-default='true'?>
 <div>
-    Finds the root cause of a failed build, or summarizes a build, with an AI model that reads the console log through sandboxed tools.
+    Finds the root cause of a failed build, or summarizes a build, with an AI model that reads the console log and the build's log files through sandboxed tools.
 </div>

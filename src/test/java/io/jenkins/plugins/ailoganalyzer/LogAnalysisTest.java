@@ -6,8 +6,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import hudson.Util;
 import java.io.IOException;
 import java.io.StringReader;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -61,6 +63,24 @@ class LogAnalysisTest {
         for (String file : files) {
             assertTrue(file.startsWith("0") && file.endsWith("9\n"));
             assertTrue(file.length() <= LogAnalysis.MAX_FILE + LogAnalysis.MAX_LINE);
+        }
+    }
+
+    @Test
+    void collectedFilesKeepTheirPathsAndTimes() throws IOException {
+        Path directory = Files.createTempDirectory("LogAnalysisTest");
+        try {
+            LogAnalysis.copyFiles(directory.resolve("nothing"), directory);
+            Path file = directory.resolve("logs/workspace/a/b.log");
+            Files.createDirectories(file.getParent());
+            Files.write(file, "50%\rcaf\u00e9 \0\nend".getBytes(StandardCharsets.ISO_8859_1));
+            Files.setLastModifiedTime(file, FileTime.fromMillis(1_000_000));
+            LogAnalysis.copyFiles(directory.resolve("logs"), directory.resolve("copy"));
+            Path copy = directory.resolve("copy/workspace/a/b.log");
+            assertEquals("50%\ncaf\ufffd  \nend\n", Files.readString(copy));
+            assertEquals(1_000_000, Files.getLastModifiedTime(copy).toMillis());
+        } finally {
+            Util.deleteRecursive(directory.toFile());
         }
     }
 }

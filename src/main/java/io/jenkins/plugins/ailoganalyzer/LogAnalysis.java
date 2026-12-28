@@ -12,6 +12,7 @@ import hudson.util.Secret;
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
 import java.io.IOException;
+import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.io.OutputStreamWriter;
 import java.io.Reader;
@@ -31,16 +32,18 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.function.IntFunction;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 import jenkins.model.Jenkins;
 import jenkins.util.SystemProperties;
 import net.sf.json.JSONObject;
 
 /**
- * Runs WEB-INF/harness/analyze.py on a copy of a build's console log, in a separate process. All that it leaves behind
- * is a report and a run log in one directory of the build.
+ * Runs WEB-INF/harness/analyze.py on a copy of a build's console log and the files of {@link LogCollector}, in a
+ * separate process. All that it leaves behind is a report and a run log in one directory of the build.
  */
 final class LogAnalysis {
 
@@ -55,6 +58,8 @@ final class LogAnalysis {
     static final int MAX_LINE = 16_000;
 
     static final int MAX_FILE = 8 * 1024 * 1024;
+    private static final String NOTHING_COLLECTED = "{'collected': [], 'skipped': {}, 'problems': ["
+            + "'When this build ended, no files were collected: it was turned off or failed, or the plugin was older.']}";
     private static final Pattern ANSI_COLOR = Pattern.compile("\u001b\\[[0-9;]*[mK]");
 
     /** Builds with an analysis that is queued or running. */
@@ -140,10 +145,16 @@ final class LogAnalysis {
         }
         Path logs = Files.createDirectory(work.resolve("logs"));
         try (Reader reader = run.getLogText().readAll()) {
-            copyLog(reader, logs);
+            copyLog(reader, Files.createDirectory(logs.resolve("console")));
+        }
+        String collection = NOTHING_COLLECTED;
+        if (Files.exists(directory.resolve(LogCollector.COLLECTION))) { // written last, when all files are there
+            collection = Files.readString(directory.resolve(LogCollector.COLLECTION));
+            copyFiles(directory.resolve(LogCollector.LOGS), logs);
         }
         JSONObject settings = new JSONObject()
                 .element("logs", logs.toString())
+                .element("collection", JSONObject.fromObject(collection))
                 .element("report", directory.resolve(REPORT).toString())
                 .element("result", String.valueOf(run.getResult()))
                 .element("url", configuration.getUrl())
@@ -226,20 +237,42 @@ final class LogAnalysis {
         return "http://" + login + proxy.getName() + ":" + proxy.getPort();
     }
 
-    /**
-     * Copies a console log as plain text into numbered files. Every line ends with '\n', also those that progress
-     * output ends with '\r' alone, because search_logs takes only '\n' as the end of a line.
-     */
+    /** Copies collected files as plain text, under the same paths and with the same times. */
+    static void copyFiles(Path source, Path target) throws IOException {
+        if (!Files.exists(source)) {
+            return;
+        }
+        try (Stream<Path> files = Files.walk(source)) {
+            for (Path file : files.filter(Files::isRegularFile).toList()) {
+                Path copy = target.resolve(source.relativize(file));
+                Files.createDirectories(copy.getParent());
+                try (Reader reader = new InputStreamReader(Files.newInputStream(file), StandardCharsets.UTF_8)) {
+                    copyLog(reader, Long.MAX_VALUE, number -> copy);
+                }
+                Files.setLastModifiedTime(copy, Files.getLastModifiedTime(file));
+            }
+        }
+    }
+
+    /** Copies a console log as plain text into numbered files. */
     static void copyLog(Reader source, Path directory) throws IOException {
+        copyLog(source, MAX_FILE, number -> directory.resolve(String.format("console-%03d.log", number)));
+    }
+
+    /**
+     * Every line ends with '\n', also those that progress output ends with '\r' alone, because search_logs takes only
+     * '\n' as the end of a line.
+     */
+    private static void copyLog(Reader source, long maxFile, IntFunction<Path> names) throws IOException {
         Reader reader = new BufferedReader(source);
         StringBuilder line = new StringBuilder();
         int previous = 0;
         int c = reader.read();
         for (int number = 1; c != -1; number++) {
-            Path file = directory.resolve(String.format("console-%03d.log", number));
+            Path file = names.apply(number);
             try (Writer writer = new BufferedWriter(
                     new OutputStreamWriter(Files.newOutputStream(file), StandardCharsets.UTF_8))) {
-                for (long size = 0; c != -1 && size < MAX_FILE; previous = c, c = reader.read()) {
+                for (long size = 0; c != -1 && size < maxFile; previous = c, c = reader.read()) {
                     boolean end = c == '\n' || c == '\r';
                     if (c == '\n' && previous == '\r') {
                         continue;
