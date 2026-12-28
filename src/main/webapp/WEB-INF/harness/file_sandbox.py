@@ -28,7 +28,6 @@ from tools import (
 
 
 SRT_VERSION = "0.0.84"
-ROOT_CHANGED = "The approved log root moved or changed. Restart with --logs-root."
 START_TIMEOUT = 10.0
 CALL_TIMEOUT = 5.0
 MEMORY_CHECK_SECONDS = 0.01
@@ -240,9 +239,8 @@ def _wait_ready(fd: int, deadline: float, *, writing: bool = False, monitored_pi
 class SRTWorker:
     """Pin the approved source and start a fresh sandbox process for each call."""
 
-    def __init__(self, source: Path, *, identity: Optional[tuple[int, int]] = None):
+    def __init__(self, source: Path):
         self.source = source
-        self.identity = identity
         self._process: Optional[subprocess.Popen] = None
         self._worker_stderr: bytearray = bytearray()
         self._private: Optional[TemporaryDirectory] = None
@@ -282,8 +280,6 @@ class SRTWorker:
                 raise FileWorkerError(f"Sandboxed file tools require SRT version {SRT_VERSION}.")
 
             source_fd, info = self._pinned_source.enter_context(open_log_source(self.source))
-            if self.identity is not None and (info.st_dev, info.st_ino) != self.identity:
-                raise FileWorkerError(ROOT_CHANGED)
             selected = self.source.name if stat.S_ISREG(info.st_mode) else None
             profile = sandbox_settings(self.source, python, stdlib)
             init = {"op": "open", "backend": sys.platform, "root": str(self.source), "settings": str(settings),
@@ -342,19 +338,7 @@ class SRTWorker:
         text = self._worker_stderr.decode("utf-8", "replace").strip()
         return text[-16384:]
 
-    def _check_identity(self) -> None:
-        if self.identity is None:
-            return
-        try:
-            with open_log_source(self.source) as (_, info):
-                if (info.st_dev, info.st_ino) == self.identity:
-                    return
-        except (OSError, ValueError):
-            pass
-        raise FileWorkerError(ROOT_CHANGED)
-
     def _start(self) -> None:
-        self._check_identity()
         if sys.platform != "darwin" and not (sys.platform == "linux" and platform.machine() == "x86_64"):
             raise FileWorkerError("Sandboxed file tools require macOS or Linux x86-64.")
         if self._private is None:

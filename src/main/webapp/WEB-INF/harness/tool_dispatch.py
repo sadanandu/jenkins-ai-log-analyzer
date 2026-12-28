@@ -1,8 +1,6 @@
 """Validate and dispatch file tools within the per-turn execution budget."""
 
 import json
-from collections.abc import Callable
-from typing import Optional
 
 from file_sandbox import FileWorkerError
 from tool_registry import READ_TOOL, SEARCH_TOOL, ToolRegistry
@@ -12,7 +10,6 @@ from tools import (
 
 
 MAX_TOOL_CALLS = 20
-ObserveToolResult = Callable[[str, object, str, bool], None]
 
 
 def _unique_keys(pairs: list[tuple[str, object]]) -> dict:
@@ -25,12 +22,8 @@ def _unique_keys(pairs: list[tuple[str, object]]) -> dict:
 class ToolTurn:
     """Count and execute tool calls for one answer, independent of the provider."""
 
-    def __init__(
-        self, registry: ToolRegistry, *,
-        on_tool_result: Optional[ObserveToolResult] = None,
-    ):
+    def __init__(self, registry: ToolRegistry):
         self.registry = registry
-        self.on_tool_result = on_tool_result
         self.calls = 0
 
     @property
@@ -41,10 +34,7 @@ class ToolTurn:
         if self.exhausted:
             raise RuntimeError("The model returned tool calls while tools were disabled.")
         self.calls += 1
-        output, failed = self._run(name, arguments)
-        if self.on_tool_result is not None:
-            self.on_tool_result(name, arguments, output, failed)
-        return output, failed
+        return self._run(name, arguments)
 
     def _run(self, name: str, arguments: object) -> tuple[str, bool]:
         searching = name == SEARCH_TOOL["name"]

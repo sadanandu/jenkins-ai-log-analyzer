@@ -1,4 +1,4 @@
-"""Register file tool definitions and bind their session handlers."""
+"""Define the file tools and bind their session handlers."""
 
 from collections.abc import Callable, Mapping
 from typing import Optional
@@ -46,19 +46,14 @@ SEARCH_INPUT_SCHEMA = {
     "additionalProperties": False,
 }
 FILE_TOOLS = ((READ_TOOL, READ_INPUT_SCHEMA), (SEARCH_TOOL, SEARCH_INPUT_SCHEMA))
-_TOOL_DEFINITIONS = {tool["name"]: (tool, schema) for tool, schema in FILE_TOOLS}
 ToolHandler = Callable[..., ReadResult | SearchResult]
-ToolDefinition = tuple[dict, dict]
 
 
 class ToolRegistry:
-    """Expose the definitions for tools registered with this session."""
+    """Call the handlers of the tools registered with this session."""
 
     def __init__(self, handlers: Optional[Mapping[str, ToolHandler]] = None):
         self._handlers = dict(handlers or {})
-
-    def definitions(self) -> tuple[ToolDefinition, ...]:
-        return tuple(_TOOL_DEFINITIONS[name] for name in self._handlers)
 
     def invoke(self, name: str, *args) -> ReadResult | SearchResult:
         handler = self._handlers.get(name)
