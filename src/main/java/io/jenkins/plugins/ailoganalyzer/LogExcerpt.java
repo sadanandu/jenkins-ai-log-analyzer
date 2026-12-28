@@ -10,7 +10,8 @@ import java.util.Iterator;
 import java.util.regex.Pattern;
 
 /**
- * Plain text of a console log, read in one pass with bounded memory. A log of up to {@link #MAX_CHARS} is kept whole.
+ * Plain text of a console log, read in one pass with bounded memory. Empty lines are dropped. A log of up to
+ * {@link #MAX_CHARS} is otherwise kept whole, except that lines over {@link #MAX_LINE} are cut.
  * A larger one is reduced to its start, the lines around likely errors, and its end, with markers for what is missing.
  */
 final class LogExcerpt {
@@ -57,8 +58,10 @@ final class LogExcerpt {
         StringBuilder line = new StringBuilder();
         long dropped = 0;
         for (int c; (c = reader.read()) != -1; ) {
-            if (c == '\n') {
-                log.add(line.toString(), dropped);
+            if (c == '\n' || c == '\r') { // progress output ends its lines with '\r' alone
+                if (line.length() > 0) {
+                    log.add(line.toString(), dropped);
+                }
                 line.setLength(0);
                 dropped = 0;
             } else if (line.length() < MAX_RAW_LINE) {

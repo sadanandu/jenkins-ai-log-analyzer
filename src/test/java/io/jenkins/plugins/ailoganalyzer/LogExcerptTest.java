@@ -14,7 +14,19 @@ class LogExcerptTest {
     void smallLogIsKeptWholeAsPlainText() throws IOException {
         LogExcerpt log = LogExcerpt.read(
                 new StringReader("one\r\n\u001b[8mha:////AAAA\u001b[0mtwo\n\n\u001b[31mERROR\u001b[0m three"));
-        assertEquals("one\ntwo\n\nERROR three\n", log.text());
+        assertEquals("one\ntwo\nERROR three\n", log.text());
+        assertFalse(log.excerpted());
+    }
+
+    @Test
+    void errorAfterCarriageReturnProgressSurvives() throws IOException {
+        StringBuilder raw = new StringBuilder("Cloning\r\n");
+        for (int i = 0; i < 1_000; i++) {
+            raw.append("Receiving objects: ").append(i).append("/1000\r");
+        }
+        LogExcerpt log = LogExcerpt.read(new StringReader(raw + "fatal: early EOF\n"));
+        assertTrue(log.text().startsWith("Cloning\nReceiving objects: 0/1000\n"));
+        assertTrue(log.text().endsWith("Receiving objects: 999/1000\nfatal: early EOF\n"));
         assertFalse(log.excerpted());
     }
 
